@@ -1,0 +1,8 @@
+node_modules
+sample-repo
+.env
+.env.local
+.git
+.remember
+.DS_Store
+docker/README*

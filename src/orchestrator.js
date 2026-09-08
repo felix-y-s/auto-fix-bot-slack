@@ -1,8 +1,15 @@
 import 'dotenv/config';
 import pkg from '@slack/bolt';
 import { runFixAgent } from './agent.js';
+import { runFixAgentInDocker } from './agent-docker.js';
 
 const { App } = pkg;
+
+// ── 에이전트 실행 방식 ────────────────────────────────────────────────
+// AGENT_RUNTIME=docker : 격리된 컨테이너에서 실행 (운영 구조)
+// AGENT_RUNTIME=local  : 이 프로세스 안에서 바로 실행 (기본값, 데모 간편 실행)
+const USE_DOCKER = process.env.AGENT_RUNTIME === 'docker';
+const runAgent = USE_DOCKER ? runFixAgentInDocker : runFixAgent;
 
 const requiredEnv = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'SLACK_ERROR_CHANNEL'];
 for (const key of requiredEnv) {
@@ -29,7 +36,6 @@ const inFlight = new Set(); // fingerprint 기준 중복 실행 방지
  * @returns {object|null} 파싱된 페이로드, 실패 시 null
  */
 function parseErrorPayload(event) {
-  console.log(`🚀 | parseErrorPayload | event:`, event);
   // 검사 대상: 최상위 text + 모든 block의 텍스트(section.text, section.fields)
   const candidates = [event?.text];
 
@@ -92,7 +98,7 @@ app.event('message', async ({ event, client }) => {
   console.log(`\n▶️  새 에러 처리 시작: ${payload.fingerprint}`);
 
   try {
-    const result = await runFixAgent(payload, (phase, detail) => {
+    const result = await runAgent(payload, (phase, detail) => {
       const label = PHASE_LABEL[phase] ?? phase;
       notify(detail ? `${label} — ${detail}` : label).catch((e) =>
         console.error('Slack 알림 실패:', e.message),
@@ -128,4 +134,10 @@ app.event('message', async ({ event, client }) => {
 app.start().then(() => {
   console.log('⚡️ 오케스트레이터가 실행 중입니다. Slack #에러채널에 새 에러가 올라오길 기다립니다...');
   console.log(`   감시 채널: ${ERROR_CHANNEL}`);
+  // 어느 방식으로 도는지 명시 — 컨테이너 모드는 레포 전달 방식까지 표시합니다.
+  console.log(
+    USE_DOCKER
+      ? `   실행 방식: 🐳 docker (${process.env.AGENT_MOUNT_LOCAL === '1' ? 'MOUNT: 로컬 sample-repo' : 'CLONE: 원격 레포'})`
+      : '   실행 방식: 🖥  local (이 프로세스 안에서 직접 실행)',
+  );
 });

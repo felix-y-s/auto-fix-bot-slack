@@ -1,6 +1,8 @@
 // 실제로 코드를 분석하고 고치는 부분입니다.
-// 데모에서는 격리된 Docker 컨테이너 대신, 이 프로세스 안에서 바로 실행합니다.
-// (운영 버전으로 확장할 때는 이 함수 호출부만 "컨테이너 안에서 실행"으로 바꾸면 됩니다.)
+// 이 파일은 두 가지 방식으로 실행됩니다 (오케스트레이터가 AGENT_RUNTIME으로 선택).
+//   local  : 오케스트레이터 프로세스 안에서 이 함수를 직접 호출
+//   docker : 같은 파일이 컨테이너 안에서 실행됨 (src/agent-docker.js 참고)
+// 어느 쪽이든 TARGET_REPO_DIR 아래에서만 작업합니다.
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import path from 'node:path';
 

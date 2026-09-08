@@ -251,6 +251,79 @@ npm run reset:demo -- --keep-bug
 > `GITHUB_TOKEN`/`GITHUB_REPO`가 비어 있으면 PR 정리는 건너뛰고 로컬 브랜치만
 > 정리합니다. 이미 버그 상태라면 코드는 손대지 않습니다.
 
+## 12. 컨테이너에서 격리 실행하기
+
+기본값은 오케스트레이터 프로세스 안에서 에이전트를 바로 실행합니다(`local`).
+`AGENT_RUNTIME=docker`로 켜면 요청마다 컨테이너를 새로 띄워 격리된 환경에서
+실행합니다. 운영에 가까운 구조입니다.
+
+### 12-1. 이미지 빌드 (최초 1회)
+
+```bash
+npm run docker:build
+```
+
+요청마다 새로 뜨는 것은 **컨테이너**이고, 그 재료가 되는 **이미지**는 미리 한 번
+만들어두면 계속 재사용됩니다. 이미지 안에는 node·git·gh·의존성·`agent.js`가 들어갑니다.
+
+이미지에 들어가는 것이 바뀌면 다시 빌드하세요.
+
+| 다시 빌드 필요 | 불필요 |
+|---|---|
+| `src/agent.js` | `src/orchestrator.js` |
+| `docker/entrypoint.js` | `src/agent-docker.js` |
+| `package.json` 의존성 | `.env` 값 (실행 시 주입) |
+| `docker/Dockerfile` | |
+
+### 12-2. 실행
+
+```bash
+AGENT_RUNTIME=docker npm run orchestrator
+```
+
+시작 로그에 실행 방식이 표시됩니다.
+
+```
+   실행 방식: 🐳 docker (CLONE: 원격 레포)
+```
+
+### 12-3. 레포를 가져오는 두 가지 모드
+
+| 모드 | 켜는 법 | 동작 | 용도 |
+|------|---------|------|------|
+| **CLONE** | 기본값 | 컨테이너가 `GITHUB_REPO`를 clone + `npm install` | 운영과 동일. 매번 깨끗한 상태 |
+| **MOUNT** | `AGENT_MOUNT_LOCAL=1` | 로컬 `sample-repo`를 `/work`에 마운트 | 개발 중 빠른 반복 |
+
+```bash
+# 로컬 sample-repo를 그대로 고치게 하려면 (clone·install 생략되어 빠름)
+AGENT_RUNTIME=docker AGENT_MOUNT_LOCAL=1 npm run orchestrator
+```
+
+> MOUNT 모드는 에이전트가 **호스트 파일을 직접 수정**하므로 격리 효과가 줄어듭니다.
+> 동작을 눈으로 확인할 때만 쓰고, 평소에는 CLONE을 권합니다.
+
+### 12-4. 조정 가능한 값
+
+| 환경변수 | 기본값 | 설명 |
+|----------|--------|------|
+| `AGENT_IMAGE` | `autofix-agent:latest` | 사용할 이미지 |
+| `AGENT_TIMEOUT_MIN` | `10` | 이 시간을 넘기면 컨테이너 강제 종료 |
+| `AGENT_MEMORY` | `2g` | 메모리 상한 |
+| `AGENT_CPUS` | `2` | CPU 상한 |
+
+### 12-5. local과 docker의 차이
+
+| | `local` (기본) | `docker` |
+|---|---|---|
+| 격리 | 없음 — 오케스트레이터와 같은 프로세스 | 컨테이너 |
+| 인증 | 호스트 git 설정(keychain 등) 사용 가능 | `.env`의 `GITHUB_TOKEN`만 사용 |
+| 속도 | 빠름 | CLONE 시 clone+install 시간 추가 |
+| 동시 처리 | 한 프로세스 | 컨테이너가 각각 뜸 |
+
+> **주의**: `local` 모드는 macOS keychain에 저장된 자격증명으로 push가 될 수 있어,
+> 토큰 권한이 부족해도 성공하는 것처럼 보입니다. `docker` 모드에는 keychain이 없으므로
+> `.env`의 토큰에 `Contents`와 `Pull requests` 쓰기 권한이 반드시 있어야 합니다(7-3 참고).
+
 ## 안전장치 (이미 코드에 들어있음)
 
 - **중복 실행 방지**: 같은 `fingerprint`는 처리 중이면 무시 (`orchestrator.js`의 `inFlight`)
@@ -261,10 +334,13 @@ npm run reset:demo -- --keep-bug
 
 ## 운영으로 확장할 때 바꿔야 할 부분
 
-이 데모는 이해와 시연을 위해 **격리 없이** 로컬에서 바로 실행합니다.
-실제 운영 에러를 다룰 때는 최소한 아래를 추가하세요.
+기본 실행(`local`)은 이해와 시연을 위해 **격리 없이** 동작합니다.
+실제 운영 에러를 다룰 때는 최소한 아래를 갖추세요.
 
-- `agent.js` 실행을 Docker 컨테이너(또는 Claude Code on the web의 클라우드 환경) 안으로 이동
+- ✅ **컨테이너 격리** — `AGENT_RUNTIME=docker` (12번 섹션에 구현됨)
 - 사용자 입력이 섞인 에러 메시지는 Slack에 보내지 않기 (본문 대신 요약만)
 - `gh pr create`는 항상 `--draft`로, 자동 머지는 별도로 켜지 않기
 - GitHub 토큰은 해당 레포 전용 최소 권한으로 발급
+- 처리 이력·중복 방지 상태를 외부 저장소로 이전
+  (현재 `inFlight`는 메모리에만 있어 프로세스가 죽으면 사라집니다)
+- 컨테이너에 네트워크 제한 적용 (`--network` 제어)
