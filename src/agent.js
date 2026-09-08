@@ -42,6 +42,9 @@ ${prStep}
   // 도구 실행이 실패했을 때의 원인을 모아둡니다.
   // (특히 gh pr create 실패는 토큰 권한 문제인 경우가 많아 원문이 중요합니다)
   const toolFailures = [];
+  // 에이전트가 실제로 파일을 고쳤는지 추적합니다.
+  // 고친 게 없다면 "실패"가 아니라 "고칠 것이 없었다"는 뜻입니다.
+  let codeChanged = false;
   onPhase('analyze', '원인 분석 시작');
 
   const stream = query({
@@ -64,9 +67,12 @@ ${prStep}
           hooks: [async (input) => {
             const toolName = input.tool_name;
             const cmd = input.tool_input?.command ?? '';
-            if (toolName === 'Edit' && phase === 'analyze') {
-              phase = 'fix';
-              onPhase('fix', '코드 수정 시작');
+            if (toolName === 'Edit' || toolName === 'Write') {
+              codeChanged = true;
+              if (phase === 'analyze') {
+                phase = 'fix';
+                onPhase('fix', '코드 수정 시작');
+              }
             }
             if (cmd.startsWith('npm test') && phase !== 'test') {
               phase = 'test';
@@ -116,9 +122,10 @@ ${prStep}
 
   return {
     branch,
+    codeChanged,
     testsPassed: /pass|통과/i.test(finalText),
     prUrl: prUrlMatch?.[0],
-    prSkipReason: prUrlMatch ? undefined : describePrFailure(toolFailures),
+    prSkipReason: prUrlMatch ? undefined : describePrFailure(toolFailures, codeChanged),
     toolFailures,
     summary: finalText.slice(-1500), // 너무 길면 Slack 메시지 길이 제한에 걸리므로 뒷부분(요약) 위주로 자름
   };
@@ -127,9 +134,15 @@ ${prStep}
 /**
  * PR이 생성되지 않은 이유를 사람이 읽을 수 있는 문장으로 만듭니다.
  * @param {Array<{tool: string, command: string, error: string}>} failures 도구 실패 목록
+ * @param {boolean} codeChanged 에이전트가 파일을 실제로 수정했는지
  * @returns {string} Slack에 표시할 사유
  */
-function describePrFailure(failures) {
+function describePrFailure(failures, codeChanged) {
+  // 고친 것이 없으면 PR을 만들 이유도 없습니다. 실패가 아닙니다.
+  if (!codeChanged) {
+    return '고칠 것이 없었습니다 — 코드가 이미 정상이거나 다른 곳에서 이미 수정된 것으로 보입니다.';
+  }
+
   // 설정 자체가 없으면 애초에 PR 단계를 지시하지 않았습니다.
   if (!GITHUB_TOKEN || !GITHUB_REPO) {
     const missing = [

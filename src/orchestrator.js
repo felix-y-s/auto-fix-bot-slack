@@ -15,6 +15,10 @@ const { App } = pkg;
 const USE_DOCKER = process.env.AGENT_RUNTIME === 'docker';
 const runAgent = USE_DOCKER ? runFixAgentInDocker : runFixAgent;
 
+// 이미 성공적으로 처리한 에러도 다시 돌리고 싶을 때 사용합니다.
+// (수정이 근본 원인을 못 잡아 같은 에러가 계속 나는 경우)
+const FORCE_RETRY = process.env.FORCE_RETRY === '1';
+
 const requiredEnv = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'SLACK_ERROR_CHANNEL'];
 for (const key of requiredEnv) {
   if (!process.env[key]) {
@@ -103,15 +107,32 @@ app.event('message', async ({ event, client }) => {
 
   console.log(`\n▶️  새 에러 처리 시작: ${payload.fingerprint}`);
 
-  // 같은 에러를 전에도 고친 적이 있다면 알려줍니다 (재발 감지).
+  // 같은 에러를 이미 성공적으로 고쳤다면 다시 돌리지 않습니다.
+  // 이미 수정된 코드를 재분석하는 것은 시간과 토큰만 쓰고,
+  // 고칠 것이 없어 커밋도 PR도 만들어지지 않기 때문입니다.
   const previous = await findPreviousRuns(payload.fingerprint);
-  if (previous.length > 0) {
-    const last = previous[0];
-    const when = new Date(last.started_at).toLocaleString('ko-KR');
-    console.log(`↩️  재발: ${previous.length}번째 발생 (직전 ${when}, ${last.status})`);
+  const lastRun = previous[0];
+
+  if (lastRun?.status === 'succeeded' && !FORCE_RETRY) {
+    const when = new Date(lastRun.started_at).toLocaleString('ko-KR');
+    console.log(`⏭  이미 처리된 에러라 건너뜁니다: ${payload.fingerprint} (직전 ${when})`);
     await notify(
-      `↩️ 이 에러는 전에도 처리한 적이 있습니다 (${previous.length}회) — ` +
-      `직전: ${when}, 결과: ${last.status}${last.pr_url ? `, ${last.pr_url}` : ''}`,
+      `↩️ 이미 처리된 에러입니다 (${previous.length + 1}번째 발생)\n` +
+      `직전 처리: ${when} · 브랜치 \`${lastRun.branch ?? '-'}\`` +
+      (lastRun.pr_url ? `\nPR: ${lastRun.pr_url}` : '') +
+      '\n\n같은 에러가 계속 난다면 이전 수정이 근본 원인을 잡지 못했을 수 있습니다. ' +
+      '다시 시도하려면 `FORCE_RETRY=1`로 오케스트레이터를 실행하세요.',
+    ).catch(() => {});
+    await releaseLock(payload.fingerprint);
+    return;
+  }
+
+  // 이전에 실패한 이력이 있으면 참고 정보로만 알립니다 (진행은 계속).
+  if (lastRun) {
+    const when = new Date(lastRun.started_at).toLocaleString('ko-KR');
+    console.log(`↩️  재시도: ${previous.length + 1}번째 발생 (직전 ${when}, ${lastRun.status})`);
+    await notify(
+      `↩️ 이 에러는 전에도 시도한 적이 있습니다 (직전: ${when}, 결과: ${lastRun.status}) — 다시 처리합니다`,
     ).catch(() => {});
   }
 
@@ -129,13 +150,19 @@ app.event('message', async ({ event, client }) => {
       );
     });
 
-    const lines = [
-      `✅ 처리 완료 — 브랜치 \`${result.branch}\``,
-      result.testsPassed ? '테스트: 통과 ✅' : '테스트: 결과 불확실 — 세션 로그 확인 필요 ⚠️',
-      result.prUrl
-        ? `PR: ${result.prUrl}`
-        : `PR: 생성 안 됨 — ${result.prSkipReason}`,
-    ];
+    // 코드를 고치지 않았다면 "완료"가 아니라 "변경 없음"으로 알립니다.
+    const lines = result.codeChanged === false
+      ? [
+          `ℹ️ 변경 없음 — ${result.prSkipReason}`,
+          '이미 고쳐진 상태이거나, 에러 내용만으로는 수정할 지점을 찾지 못했습니다.',
+        ]
+      : [
+          `✅ 처리 완료 — 브랜치 \`${result.branch}\``,
+          result.testsPassed ? '테스트: 통과 ✅' : '테스트: 결과 불확실 — 세션 로그 확인 필요 ⚠️',
+          result.prUrl
+            ? `PR: ${result.prUrl}`
+            : `PR: 생성 안 됨 — ${result.prSkipReason}`,
+        ];
 
     // Slack에는 PR 실패 사유만 요약해 보내므로,
     // 콘솔에는 모든 도구 실패를 남겨 디버깅을 돕습니다.
