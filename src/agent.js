@@ -35,6 +35,9 @@ ${prStep}
 `;
 
   let phase = 'analyze';
+  // 도구 실행이 실패했을 때의 원인을 모아둡니다.
+  // (특히 gh pr create 실패는 토큰 권한 문제인 경우가 많아 원문이 중요합니다)
+  const toolFailures = [];
   onPhase('analyze', '원인 분석 시작');
 
   const stream = query({
@@ -75,6 +78,19 @@ ${prStep}
             return {};
           }],
         }],
+        // 도구 실행이 실패하면 원인을 그대로 기록합니다.
+        // 이 정보가 없으면 "PR 생성 실패"의 이유(권한/네트워크/중복 등)를 알 수 없습니다.
+        PostToolUseFailure: [{
+          hooks: [async (input) => {
+            const cmd = input.tool_input?.command ?? '';
+            toolFailures.push({
+              tool: input.tool_name,
+              command: cmd,
+              error: String(input.error ?? '').trim(),
+            });
+            return {};
+          }],
+        }],
       },
     },
   });
@@ -98,6 +114,56 @@ ${prStep}
     branch,
     testsPassed: /pass|통과/i.test(finalText),
     prUrl: prUrlMatch?.[0],
+    prSkipReason: prUrlMatch ? undefined : describePrFailure(toolFailures),
+    toolFailures,
     summary: finalText.slice(-1500), // 너무 길면 Slack 메시지 길이 제한에 걸리므로 뒷부분(요약) 위주로 자름
   };
+}
+
+/**
+ * PR이 생성되지 않은 이유를 사람이 읽을 수 있는 문장으로 만듭니다.
+ * @param {Array<{tool: string, command: string, error: string}>} failures 도구 실패 목록
+ * @returns {string} Slack에 표시할 사유
+ */
+function describePrFailure(failures) {
+  // 설정 자체가 없으면 애초에 PR 단계를 지시하지 않았습니다.
+  if (!GITHUB_TOKEN || !GITHUB_REPO) {
+    const missing = [
+      !GITHUB_TOKEN && 'GITHUB_TOKEN',
+      !GITHUB_REPO && 'GITHUB_REPO',
+    ].filter(Boolean).join(', ');
+    return `${missing} 미설정 — 로컬 커밋까지만 수행했습니다.`;
+  }
+
+  // gh 또는 git 관련 실패가 있으면 원문을 그대로 보여줍니다.
+  const relevant = failures.filter(
+    (f) => f.command.startsWith('gh ') || f.command.startsWith('git push'),
+  );
+  if (relevant.length === 0) {
+    return '원인 미상 — 에이전트가 PR 생성을 시도하지 않았을 수 있습니다.';
+  }
+
+  const last = relevant[relevant.length - 1];
+  return `\`${last.command.slice(0, 60)}\` 실패\n\`\`\`${last.error.slice(0, 500)}\`\`\`\n${hintFor(last.error)}`;
+}
+
+/**
+ * 자주 나오는 실패 원인에 대해 해결 방법을 덧붙입니다.
+ * @param {string} error 도구가 남긴 에러 원문
+ * @returns {string} 해결 힌트 (해당 없으면 빈 문자열)
+ */
+function hintFor(error) {
+  if (/Resource not accessible|not accessible by personal access token/i.test(error)) {
+    return '→ 토큰 권한 부족입니다. Fine-grained token의 `Pull requests`를 `Read and write`로 바꾸세요.';
+  }
+  if (/command not found|not installed/i.test(error)) {
+    return '→ `gh` CLI가 없습니다. `brew install gh` 로 설치하세요.';
+  }
+  if (/No commits between|already exists/i.test(error)) {
+    return '→ 이미 같은 내용의 PR이 있거나 변경사항이 없습니다. sample-repo를 초기 상태로 되돌린 뒤 다시 시도하세요.';
+  }
+  if (/could not read Username|Authentication failed|403/i.test(error)) {
+    return '→ 인증 실패입니다. `GITHUB_TOKEN` 값과 만료 여부를 확인하세요.';
+  }
+  return '';
 }

@@ -206,16 +206,26 @@ Claude 인증만 맞으면 되므로, Slack 앱 설정 전에 이걸로 먼저 �
 값이 비어 있으면 자동으로 "로컬 커밋까지만" 모드로 동작하니, GitHub 없이도
 전체 흐름(분석→수정→테스트→커밋→Slack 알림)은 그대로 체험할 수 있습니다.
 
-PR이 안 만들어질 때 확인할 것:
+PR이 안 만들어지면 **Slack 메시지에 실패한 명령과 에러 원문이 함께 표시됩니다.**
+자주 나오는 경우는 해결 방법까지 한 줄로 덧붙습니다.
 
-| 증상 | 원인 | 해결 |
+```
+PR: 생성 안 됨 — `gh pr create --draft --title ...` 실패
+```pull request create failed: GraphQL: Resource not accessible by
+personal access token (createPullRequest)```
+→ 토큰 권한 부족입니다. Fine-grained token의 `Pull requests`를 `Read and write`로 바꾸세요.
+```
+
+| 에러 원문에 포함된 문구 | 원인 | 해결 |
 |------|------|------|
-| Slack에 `PR: 생성 안 됨` | `GITHUB_TOKEN` 또는 `GITHUB_REPO`가 빔 | `.env` 두 값 모두 채우고 오케스트레이터 재시작 |
-| `gh: command not found` | `gh` CLI 미설치 | `brew install gh` |
-| `Resource not accessible` | 토큰 권한 부족 | Contents/Pull requests를 `Read and write`로 |
-| `failed to push` | remote 미설정 또는 이름 불일치 | `git -C sample-repo remote -v`로 `origin` 확인 |
+| `GITHUB_TOKEN, GITHUB_REPO 미설정` | 환경변수가 빔 | `.env` 채우고 오케스트레이터 재시작 |
+| `Resource not accessible` | 토큰 권한 부족 | `Pull requests`를 `Read and write`로 |
+| `command not found` | `gh` CLI 미설치 | `brew install gh` |
+| `No commits between` | 변경사항 없음 / 중복 PR | 11번으로 되돌린 뒤 재시도 |
+| `Authentication failed`, `403` | 토큰 만료·오타 | `GITHUB_TOKEN` 값 확인 |
 
 > `.env`를 수정했다면 오케스트레이터(`npm run orchestrator`)를 껐다 켜야 반영됩니다.
+> 도구 실패는 Slack뿐 아니라 오케스트레이터 콘솔에도 전부 기록됩니다.
 
 ## 11. 다시 버그 상태로 되돌리고 싶다면
 

@@ -102,8 +102,19 @@ app.event('message', async ({ event, client }) => {
     const lines = [
       `✅ 처리 완료 — 브랜치 \`${result.branch}\``,
       result.testsPassed ? '테스트: 통과 ✅' : '테스트: 결과 불확실 — 세션 로그 확인 필요 ⚠️',
-      result.prUrl ? `PR: ${result.prUrl}` : 'PR: 생성 안 됨 (GITHUB_TOKEN/GITHUB_REPO 미설정 또는 실패)',
+      result.prUrl
+        ? `PR: ${result.prUrl}`
+        : `PR: 생성 안 됨 — ${result.prSkipReason}`,
     ];
+
+    // Slack에는 PR 실패 사유만 요약해 보내므로,
+    // 콘솔에는 모든 도구 실패를 남겨 디버깅을 돕습니다.
+    if (result.toolFailures?.length) {
+      console.log(`⚠️  도구 실패 ${result.toolFailures.length}건:`);
+      for (const f of result.toolFailures) {
+        console.log(`   - ${f.tool} ${f.command}: ${f.error.slice(0, 200)}`);
+      }
+    }
     await notify(lines.join('\n'));
     console.log(`✅ 완료: ${payload.fingerprint}`);
   } catch (err) {
