@@ -1,0 +1,52 @@
+# 오케스트레이터가 사용하는 인프라입니다.
+#
+# ┌─────────────────────────────────────────────────────────────────┐
+# │ orchestrator (호스트에서 npm run orchestrator 로 실행)           │
+# │   ├─→ redis     중복 실행 방지 / 처리 중 락                      │
+# │   └─→ postgres  처리 이력 (언제, 무엇을, 어떻게 고쳤는지)         │
+# │                                                                 │
+# │ agent 컨테이너 (요청마다 docker run --rm)                        │
+# │   → 이 둘 중 어느 것에도 접근하지 않습니다.                       │
+# │     에이전트는 코드만 고치고 사라지므로 상태를 가질 이유가 없고,   │
+# │     운영 데이터에 닿을 수 있는 경로를 만들지 않기 위함입니다.      │
+# └─────────────────────────────────────────────────────────────────┘
+#
+# 실행: npm run infra:up   (내리기: npm run infra:down)
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: autofix-postgres
+    environment:
+      POSTGRES_USER: autofix
+      POSTGRES_PASSWORD: autofix
+      POSTGRES_DB: autofix
+    # 호스트의 5432가 다른 프로젝트와 겹칠 수 있어 55432로 노출합니다.
+    # (컨테이너 내부는 그대로 5432)
+    ports:
+      - '55432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # 최초 기동 시 한 번만 실행되는 스키마 정의
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U autofix -d autofix']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: autofix-redis
+    # 마찬가지로 6379 대신 56379로 노출합니다.
+    ports:
+      - '56379:6379'
+    # 락은 재시작 시 사라져도 무방하므로 영속화하지 않습니다.
+    command: redis-server --save '' --appendonly no
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:
