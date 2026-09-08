@@ -408,6 +408,55 @@ Slack 스레드에 이렇게 알립니다.
 같은 에러가 반복된다는 건 앞선 수정이 근본 원인을 잡지 못했다는 신호이므로,
 사람이 들여다볼 시점을 알려주는 역할을 합니다.
 
+### 13-5. fingerprint를 어떻게 만드는가
+
+중복 방지와 재발 감지는 모두 `fingerprint`를 기준으로 동작합니다. 따라서
+**같은 원인의 에러는 항상 같은 값**이 나와야 합니다. 실행 시각이나 요청 ID를
+섞으면 매번 달라져서 두 기능이 모두 무력해집니다.
+
+[`src/fingerprint.js`](src/fingerprint.js)가 세 가지를 재료로 씁니다.
+
+```
+지문 = sha256(에러 타입 | 우리 코드의 스택 프레임 | 정규화된 메시지)
+```
+
+| 재료 | 이유 | 주의점 |
+|------|------|--------|
+| 에러 타입 | 같은 줄에서도 다른 에러가 날 수 있음 | — |
+| 스택 프레임 | 어디서 터졌는지가 핵심 | `node_modules` 제외, **줄 번호 제거** |
+| 정규화된 메시지 | 같은 버그를 하나로 묶기 위해 | 숫자·UUID·이메일을 플레이스홀더로 |
+
+줄 번호를 빼는 이유는, 포함하면 위쪽에 코드 한 줄만 추가해도 다른 에러로
+잡히기 때문입니다. 메시지 정규화는 이런 식입니다.
+
+```
+"add(2, 3) 의 결과가 5가 아니라 -1"    ┐
+"add(10, 7) 의 결과가 17이 아니라 3"   ┴→ 같은 지문
+```
+
+> 한국어는 숫자 뒤 조사가 받침에 따라 `이/가`로 바뀌므로, 플레이스홀더 뒤의
+> 조사도 함께 제거합니다. 영어 메시지라면 이 처리가 필요 없습니다.
+
+실제 서버에서는 전역 ExceptionFilter가 에러를 잡는 자리에서 같은 함수를 부르면
+됩니다. 이 데모에서는 [`scripts/simulate-error.js`](scripts/simulate-error.js)가
+그 역할을 합니다.
+
+```javascript
+import { makeFingerprint } from './fingerprint.js';
+
+// NestJS ExceptionFilter 예시
+catch(exception, host) {
+  const payload = {
+    fingerprint: makeFingerprint(exception),   // ← 여기
+    name: exception.name,
+    message: exception.message,
+    stack: exception.stack,
+    path: `${req.method} ${req.url}`,
+  };
+  sendToSlack(payload);
+}
+```
+
 ## 안전장치 (이미 코드에 들어있음)
 
 - **중복 실행 방지**: 같은 `fingerprint`는 처리 중이면 무시 (`store.js` — redis 락, 없으면 메모리)

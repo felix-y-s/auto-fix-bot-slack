@@ -4,6 +4,7 @@
 //
 // 실행: npm run simulate-error
 import 'dotenv/config';
+import { makeFingerprint } from '../src/fingerprint.js';
 
 const webhook = process.env.SLACK_ERROR_WEBHOOK;
 if (!webhook) {
@@ -11,14 +12,21 @@ if (!webhook) {
   process.exit(1);
 }
 
-const payload = {
-  fingerprint: `calc-add-bug-${Date.now().toString(36)}`,
+const error = {
   name: 'AssertionError',
   message: 'add(2, 3) 의 결과가 5가 아니라 -1 입니다',
   stack:
     'AssertionError: expected -1 to equal 5\n' +
     '    at Object.<anonymous> (sample-repo/test/calculator.test.js:4:20)\n' +
     '    at add (sample-repo/src/calculator.js:3:10)',
+};
+
+const payload = {
+  // 지문은 에러 내용에서 계산합니다. 같은 버그면 몇 번을 실행해도 같은 값이 나오고,
+  // 그래야 중복 실행 방지와 재발 감지가 동작합니다.
+  // (실제 서버에서는 ExceptionFilter가 이 자리에서 같은 함수를 호출합니다)
+  fingerprint: makeFingerprint(error),
+  ...error,
   path: 'POST /api/orders/total',
   release: 'local-demo',
 };

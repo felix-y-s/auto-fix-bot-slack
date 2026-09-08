@@ -16,7 +16,9 @@ const GITHUB_REPO = process.env.GITHUB_REPO; // e.g. "felix/sample-repo"
  * @returns {Promise<{ branch: string, committed: boolean, testsPassed: boolean, prUrl?: string, summary: string }>}
  */
 export async function runFixAgent(payload, onPhase = () => {}) {
-  const branch = `fix/${payload.fingerprint.slice(0, 12)}`;
+  // 지문은 같은 에러면 항상 같은 값이므로, 브랜치명에는 시각을 덧붙여
+  // 재시도할 때 기존 브랜치와 충돌하지 않게 합니다.
+  const branch = `fix/${payload.fingerprint.slice(0, 12)}-${Date.now().toString(36).slice(-6)}`;
   const prStep = GITHUB_TOKEN && GITHUB_REPO
     ? `4. 브랜치 ${branch} 로 커밋 후, 원격에 push 하고 gh pr create --draft 로 PR을 생성한다.
    PR 본문에는 원인 / 변경 파일 / 테스트 결과를 포함한다.`
