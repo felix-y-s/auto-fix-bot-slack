@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "setup:sample-repo": "node scripts/init-sample-repo.js",
+    "reset:demo": "node scripts/reset-demo.js",
     "simulate-error": "node scripts/simulate-error.js",
     "orchestrator": "node src/orchestrator.js",
     "agent:test": "node src/agent.js --payload \"$npm_config_payload\""

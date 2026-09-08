@@ -227,13 +227,29 @@ personal access token (createPullRequest)```
 > `.env`를 수정했다면 오케스트레이터(`npm run orchestrator`)를 껐다 켜야 반영됩니다.
 > 도구 실패는 Slack뿐 아니라 오케스트레이터 콘솔에도 전부 기록됩니다.
 
-## 11. 다시 버그 상태로 되돌리고 싶다면
+## 11. 데모를 다시 실행하고 싶다면
+
+에이전트는 실행할 때마다 `fix/<fingerprint>` 브랜치를 새로 만들기 때문에,
+반복 실행하면 브랜치와 draft PR이 계속 쌓입니다. 아래 한 줄로 정리됩니다.
 
 ```bash
-cd sample-repo
-git checkout main
-git reset --hard HEAD~0   # 또는 add() 를 손으로 a - b 로 되돌리기
+npm run reset:demo
 ```
+
+하는 일:
+
+1. 이전 실행이 만든 `fix/*` draft PR을 모두 닫습니다
+2. 원격·로컬의 `fix/*` 브랜치를 삭제하고 `main`으로 돌아옵니다
+3. `add()`를 다시 버그 상태(`a - b`)로 되돌리고 커밋·push합니다
+
+브랜치만 지우고 코드는 그대로 두려면:
+
+```bash
+npm run reset:demo -- --keep-bug
+```
+
+> `GITHUB_TOKEN`/`GITHUB_REPO`가 비어 있으면 PR 정리는 건너뛰고 로컬 브랜치만
+> 정리합니다. 이미 버그 상태라면 코드는 손대지 않습니다.
 
 ## 안전장치 (이미 코드에 들어있음)
 
