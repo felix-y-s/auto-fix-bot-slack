@@ -1,0 +1,15 @@
+node_modules/
+
+# 실제 토큰이 들어있는 파일 (.env.example만 커밋)
+.env
+.env.local
+
+# 에이전트가 고치는 대상 레포 — 자체 git 저장소이므로 제외
+# (README 6번 참고: 별도 저장소를 clone 해서 사용)
+sample-repo/
+
+# 세션 메모
+.remember/
+
+# macOS
+.DS_Store

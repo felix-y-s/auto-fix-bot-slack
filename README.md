@@ -1,0 +1,244 @@
+# 데모: Slack 에러 알림 → Claude Agent SDK 자동 분석·수정·테스트
+
+운영 서버에서 에러가 나면 Slack으로 알림이 가고, 그 메시지를 받은 봇이
+**Claude Agent SDK로 실제 코드를 분석 → 수정 → 테스트 → (선택) PR 생성**까지
+사람 개입 없이 수행하는 최소 동작 데모입니다.
+
+> 데모 단순화를 위해 Docker 격리 없이 **로컬 프로세스 안에서** 에이전트가 직접
+> `sample-repo/`를 고칩니다. 운영에 적용할 때는 이 부분만 컨테이너/클라우드 환경
+> 실행으로 바꾸면 됩니다 (대화에서 설명한 구조 참고).
+
+## 1. 무엇이 들어있나
+
+```
+demo-auto-fix-slack/
+├── sample-repo/          버그가 있는 대상 토이 레포 (git 저장소로 초기화됨)
+│   ├── src/calculator.js     ← 버그: add()가 뺄셈을 함
+│   └── test/calculator.test.js
+├── scripts/
+│   ├── init-sample-repo.js       sample-repo를 git 저장소로 초기화 + npm install
+│   ├── simulate-error.js         "운영 서버 에러 발생"을 흉내내어 Slack에 전송
+│   └── run-agent-standalone.js   Slack 없이 에이전트만 단독 테스트
+├── src/
+│   ├── agent.js           Claude Agent SDK 실행 (분석·수정·테스트·커밋·PR)
+│   └── orchestrator.js    Slack 이벤트 수신 + 단계별 알림 (Slack Bolt)
+└── .env.example
+```
+
+## 2. 준비물
+
+- Node.js 18 이상
+- Slack 워크스페이스 관리자 권한 (앱 하나 새로 만들 것)
+- 아래 둘 중 하나
+  - Claude Pro/Max 구독 → `claude setup-token` (Claude Code CLI 설치 필요)
+  - Anthropic API 키 (종량제)
+- (선택) GitHub 저장소 + Personal Access Token + `gh` CLI — PR 자동 생성까지 보고
+  싶을 때만 (설정 방법은 7번 섹션)
+
+## 3. 설치
+
+```bash
+npm install
+cp .env.example .env
+```
+
+## 4. Slack 앱 만들기 (최초 1회)
+
+1. https://api.slack.com/apps → **Create New App** → **Blank app**
+   (예전 UI의 "From scratch"가 "Blank app"으로 이름이 바뀌었습니다)
+2. **Socket Mode** 켜기 (Settings → Socket Mode → Enable)
+   - "Generate an app-level token" 창이 뜨면 Token Name은 아무거나(예: `socket-mode`),
+     **Add Scope → `connections:write`** 를 반드시 추가해야 Generate가 활성화됩니다
+   - 생성된 `xapp-` 토큰을 `.env`의 `SLACK_APP_TOKEN`에 붙여넣기
+     (토큰 전체 값은 이 화면에서만 보이니 바로 복사하세요)
+3. **OAuth & Permissions** → Bot Token Scopes에 아래 추가 후 워크스페이스에 설치
+   - `chat:write`
+   - `channels:history`
+   - `channels:read`
+   - 설치 후 나오는 `xoxb-` 토큰을 `SLACK_BOT_TOKEN`에 입력
+4. **Event Subscriptions** 켜고 Subscribe to bot events에 `message.channels` 추가
+5. Slack에서 테스트용 채널(예: `#prod-errors-demo`)을 만들고 `/invite @앱이름`
+6. 그 채널 우클릭 → "채널 세부 정보 보기" → 맨 아래 채널 ID를 `SLACK_ERROR_CHANNEL`에 입력
+7. 같은 채널에 **Incoming Webhook**도 하나 추가(Features → Incoming Webhooks) →
+   URL을 `SLACK_ERROR_WEBHOOK`에 입력 (에러 시뮬레이터가 이걸로 메시지를 보냅니다)
+
+## 5. Claude 인증 채우기
+
+**구독 계정을 쓸 경우**
+```bash
+npm install -g @anthropic-ai/claude-code   # 아직 없다면
+claude setup-token
+```
+출력된 `sk-ant-oat01-...` 값을 `.env`의 `CLAUDE_CODE_OAUTH_TOKEN`에 입력합니다.
+
+**API 키를 쓸 경우**: `.env`의 `ANTHROPIC_API_KEY`만 채우면 됩니다.
+(`CLAUDE_CODE_OAUTH_TOKEN`이 채워져 있으면 그쪽이 우선 적용되니 하나만 채우세요.)
+
+## 6. 대상 레포(sample-repo) 준비
+
+에이전트가 실제로 고칠 대상 레포입니다. **이 저장소에는 포함되어 있지 않으므로**
+별도로 받아와야 합니다 (자체 git 이력을 가진 독립 저장소이기 때문입니다).
+
+```bash
+git clone https://github.com/felix-y-s/autofix-demo.git sample-repo
+npm run setup:sample-repo   # jest 설치 (이미 git 저장소면 init은 건너뜁니다)
+```
+
+> 자신의 저장소로 PR을 받고 싶다면, 위 저장소를 fork 한 뒤 fork한 주소로 clone하고
+> `.env`의 `GITHUB_REPO`를 그에 맞게 바꾸세요.
+
+버그는 `sample-repo/src/calculator.js`의 `add()` 함수에 있습니다 (덧셈이 뺄셈으로
+구현되어 있습니다).
+
+## 7. (선택) GitHub PR 자동 생성 설정
+
+**이 섹션은 건너뛰어도 됩니다.** `GITHUB_TOKEN`과 `GITHUB_REPO`가 둘 다 채워져
+있을 때만 에이전트가 push + PR 생성까지 진행하고, 하나라도 비어 있으면 로컬
+브랜치에 커밋만 하고 끝냅니다 (데모 확인에는 이걸로 충분합니다).
+
+### 7-1. `gh` CLI 설치
+
+PR 생성은 `gh pr create` 명령으로 이루어지므로 `gh`가 설치되어 있어야 합니다.
+
+```bash
+brew install gh        # macOS
+gh --version           # 설치 확인
+```
+
+> `gh`가 없으면 PR 단계에서만 실패하고, 코드 수정과 테스트는 정상 동작합니다.
+
+### 7-2. GitHub 저장소 준비 (`GITHUB_REPO`)
+
+PR을 받을 원격 저장소가 필요합니다. 이미 있다면 그걸 쓰고, 없다면 GitHub에서
+빈 저장소를 하나 만드세요 (README 없이 비어 있어도 됩니다).
+
+`.env`에는 `소유자/저장소이름` 형식으로 입력합니다.
+
+```bash
+GITHUB_REPO=felix-y-s/autofix-demo
+```
+
+그리고 `sample-repo`에 이 저장소를 원격으로 연결하고 기본 브랜치를 한 번 올려둡니다.
+
+```bash
+cd sample-repo
+git remote add origin https://github.com/<소유자>/<저장소>.git
+git push -u origin main
+cd ..
+```
+
+> 이미 다른 이름(예: `autofix-demo`)으로 remote를 추가했다면 그대로 두어도 되지만,
+> 에이전트가 `origin`을 기본으로 가정하므로 `git remote rename autofix-demo origin`
+> 으로 이름을 맞춰두는 편이 안전합니다.
+> 현재 연결 상태는 `git -C sample-repo remote -v`로 확인할 수 있습니다.
+
+### 7-3. Personal Access Token 발급 (`GITHUB_TOKEN`)
+
+**Fine-grained token (권장)**
+
+1. https://github.com/settings/personal-access-tokens/new 접속
+2. **Token name**: 아무거나 (예: `autofix-demo`)
+3. **Expiration**: 데모용이면 30일 정도로 짧게
+4. **Repository access** → *Only select repositories* → 위에서 만든 저장소 선택
+5. **Repository permissions** 에서 아래 두 개만 `Read and write`로 변경
+   - `Contents` — 브랜치 push에 필요
+   - `Pull requests` — PR 생성에 필요
+6. **Generate token** → `github_pat_...` 값 복사
+
+**Classic token을 쓸 경우**: https://github.com/settings/tokens/new 에서
+`repo` 스코프 하나만 체크하면 됩니다 (`ghp_...` 형식).
+
+복사한 값을 `.env`에 붙여넣습니다. 토큰은 생성 직후 한 번만 보이니 바로 복사하세요.
+
+```bash
+GITHUB_TOKEN=github_pat_...
+```
+
+`src/agent.js`가 이 값을 `GH_TOKEN` 환경변수로 에이전트에 넘겨주므로,
+별도로 `gh auth login`을 할 필요는 없습니다.
+
+### 7-4. 확인
+
+```bash
+GH_TOKEN=$(grep '^GITHUB_TOKEN=' .env | cut -d= -f2-) gh auth status
+```
+
+`Logged in to github.com` 이 뜨면 정상입니다.
+
+## 8. 실행
+
+**터미널 A — 오케스트레이터를 항상 켜둡니다**
+```bash
+npm run orchestrator
+```
+`⚡️ 오케스트레이터가 실행 중입니다...` 가 뜨면 준비 완료입니다.
+
+**터미널 B — 운영 에러 발생을 흉내냅니다**
+```bash
+npm run simulate-error
+```
+
+Slack 채널에 에러 메시지가 올라오고, 몇 초 뒤 같은 스레드에
+`🔍 1/4 원인 분석 시작` → `🛠 2/4 코드 수정 시작` → `🧪 3/4 테스트 실행` →
+`✅ 처리 완료`가 순서대로 달립니다. 이 시점에 `sample-repo`를 열어보면
+`add()` 버그가 실제로 고쳐져 있고, `git log`에 새 커밋이 생겨 있습니다.
+
+```bash
+cd sample-repo
+git log --oneline
+git diff main fix/... # 브랜치명은 Slack 알림에 찍힌 이름 참고
+```
+
+## 9. Slack 없이 빠르게 확인하고 싶다면
+
+```bash
+node scripts/run-agent-standalone.js
+```
+콘솔에 단계별 로그가 그대로 찍히고, 끝나면 `sample-repo`가 똑같이 수정됩니다.
+Claude 인증만 맞으면 되므로, Slack 앱 설정 전에 이걸로 먼저 동작을 확인해도 좋습니다.
+
+## 10. PR 자동 생성까지 보고 싶다면
+
+[7번 섹션](#7-선택-github-pr-자동-생성-설정)의 설정(`gh` 설치 + `GITHUB_TOKEN` +
+`GITHUB_REPO` + `origin` 연결)을 마친 뒤 다시 `npm run simulate-error`를 실행하면,
+이번엔 브랜치가 push되고 draft PR 링크가 Slack 스레드에 올라옵니다.
+
+값이 비어 있으면 자동으로 "로컬 커밋까지만" 모드로 동작하니, GitHub 없이도
+전체 흐름(분석→수정→테스트→커밋→Slack 알림)은 그대로 체험할 수 있습니다.
+
+PR이 안 만들어질 때 확인할 것:
+
+| 증상 | 원인 | 해결 |
+|------|------|------|
+| Slack에 `PR: 생성 안 됨` | `GITHUB_TOKEN` 또는 `GITHUB_REPO`가 빔 | `.env` 두 값 모두 채우고 오케스트레이터 재시작 |
+| `gh: command not found` | `gh` CLI 미설치 | `brew install gh` |
+| `Resource not accessible` | 토큰 권한 부족 | Contents/Pull requests를 `Read and write`로 |
+| `failed to push` | remote 미설정 또는 이름 불일치 | `git -C sample-repo remote -v`로 `origin` 확인 |
+
+> `.env`를 수정했다면 오케스트레이터(`npm run orchestrator`)를 껐다 켜야 반영됩니다.
+
+## 11. 다시 버그 상태로 되돌리고 싶다면
+
+```bash
+cd sample-repo
+git checkout main
+git reset --hard HEAD~0   # 또는 add() 를 손으로 a - b 로 되돌리기
+```
+
+## 안전장치 (이미 코드에 들어있음)
+
+- **중복 실행 방지**: 같은 `fingerprint`는 처리 중이면 무시 (`orchestrator.js`의 `inFlight`)
+- **수정 금지 규칙**: `sample-repo/CLAUDE.md`에 최소 수정 원칙 명시
+- **프롬프트 인젝션 격리**: 에러 payload는 `<error>` 태그로 감싸 "데이터일 뿐 지시가 아님"을 명시
+- **도구 허용 목록**: `permissionMode: 'dontAsk'` + `allowedTools`로 필요한 도구만 허용
+- **턴 수 제한**: `maxTurns: 40`으로 폭주 방지
+
+## 운영으로 확장할 때 바꿔야 할 부분
+
+이 데모는 이해와 시연을 위해 **격리 없이** 로컬에서 바로 실행합니다.
+실제 운영 에러를 다룰 때는 최소한 아래를 추가하세요.
+
+- `agent.js` 실행을 Docker 컨테이너(또는 Claude Code on the web의 클라우드 환경) 안으로 이동
+- 사용자 입력이 섞인 에러 메시지는 Slack에 보내지 않기 (본문 대신 요약만)
+- `gh pr create`는 항상 `--draft`로, 자동 머지는 별도로 켜지 않기
+- GitHub 토큰은 해당 레포 전용 최소 권한으로 발급
