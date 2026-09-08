@@ -18,6 +18,7 @@
 import { runFixAgent } from './agent.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import pg from 'pg';
 
 const WORK_DIR = '/work';
 
@@ -96,14 +97,71 @@ if (process.env.GH_TOKEN) {
   ], { cwd: WORK_DIR });
 }
 
+// ── 테스트 DB 준비 (대상 레포가 DB를 쓰는 경우) ──────────────────────
+// TEST_DB_ADMIN_URL이 주어지면 이 실행만을 위한 DB를 새로 만듭니다.
+// 컨테이너마다 별도 DB를 쓰므로 동시에 여러 건을 처리해도 데이터가 섞이지 않고,
+// 운영 DB에는 접근할 수 없습니다.
+let testDbName = null;
+
+if (process.env.TEST_DB_ADMIN_URL) {
+  // 이름에 실행 식별자를 넣어 컨테이너 간 충돌을 막습니다.
+  testDbName = `test_${payload.fingerprint.slice(0, 12)}_${Date.now().toString(36)}`
+    .replace(/[^a-z0-9_]/gi, '_')
+    .toLowerCase();
+
+  emit('PHASE', { phase: 'testdb', detail: `일회용 테스트 DB 생성 (${testDbName})` });
+
+  const admin = new pg.Client({ connectionString: process.env.TEST_DB_ADMIN_URL });
+  try {
+    await admin.connect();
+    // 식별자는 파라미터 바인딩이 안 되므로 직접 검증한 이름만 사용합니다.
+    await admin.query(`CREATE DATABASE ${testDbName}`);
+  } catch (err) {
+    emit('ERROR', { message: `테스트 DB 생성 실패: ${err.message}` });
+    process.exit(1);
+  } finally {
+    await admin.end().catch(() => {});
+  }
+
+  // 에이전트가 실행할 npm test가 이 DB를 보도록 합니다.
+  const url = new URL(process.env.TEST_DB_ADMIN_URL);
+  url.pathname = `/${testDbName}`;
+  process.env.DATABASE_URL = url.toString();
+}
+
+/**
+ * 실행이 끝나면 테스트 DB를 지웁니다.
+ * 남겨두면 실행할 때마다 DB가 쌓입니다.
+ */
+async function dropTestDb() {
+  if (!testDbName) return;
+
+  const admin = new pg.Client({ connectionString: process.env.TEST_DB_ADMIN_URL });
+  try {
+    await admin.connect();
+    // 남은 연결이 있으면 DROP이 막히므로 먼저 끊습니다.
+    await admin.query(
+      `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1`,
+      [testDbName],
+    );
+    await admin.query(`DROP DATABASE IF EXISTS ${testDbName}`);
+  } catch {
+    // 정리 실패가 본 작업을 망치지 않도록 무시합니다.
+  } finally {
+    await admin.end().catch(() => {});
+  }
+}
+
 // ── 에이전트 실행 ─────────────────────────────────────────────────────
 try {
   const result = await runFixAgent(payload, (phase, detail) => {
     emit('PHASE', { phase, detail });
   });
+  await dropTestDb();
   emit('RESULT', result);
   process.exit(0);
 } catch (err) {
+  await dropTestDb();
   emit('ERROR', { message: err.message, stack: err.stack });
   process.exit(1);
 }

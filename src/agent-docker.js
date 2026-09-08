@@ -12,6 +12,12 @@ const IMAGE = process.env.AGENT_IMAGE || 'autofix-agent:latest';
 // 컨테이너가 무한정 도는 것을 막습니다 (분 단위).
 const TIMEOUT_MS = Number(process.env.AGENT_TIMEOUT_MIN || 10) * 60_000;
 
+// 대상 레포가 DB를 쓰는 경우, 컨테이너가 일회용 테스트 DB를 만들 관리자 주소.
+// 비워두면 테스트 DB 없이 동작합니다(지금의 calculator 같은 순수 로직 레포).
+const TEST_DB_ADMIN_URL = process.env.TEST_DB_ADMIN_URL;
+// 컨테이너에서 postgres 컨테이너에 닿으려면 같은 네트워크에 있어야 합니다.
+const TEST_DB_NETWORK = process.env.TEST_DB_NETWORK;
+
 /**
  * 에이전트를 컨테이너에서 실행하고 결과를 돌려줍니다.
  * src/agent.js의 runFixAgent와 동일한 시그니처입니다.
@@ -101,6 +107,15 @@ function buildDockerArgs(payload) {
   if (process.env.GITHUB_TOKEN) {
     args.push('-e', `GITHUB_TOKEN=${process.env.GITHUB_TOKEN}`);
     args.push('-e', `GH_TOKEN=${process.env.GITHUB_TOKEN}`);
+  }
+
+  // ── 테스트 DB (대상 레포가 DB를 쓰는 경우) ─────────────────────────
+  // 오케스트레이터의 이력 DB(DATABASE_URL)와는 다른 값입니다.
+  // 컨테이너는 이 주소로 자기만의 일회용 DB를 만들어 쓰고 끝나면 지웁니다.
+  if (TEST_DB_ADMIN_URL) {
+    args.push('-e', `TEST_DB_ADMIN_URL=${TEST_DB_ADMIN_URL}`);
+    // 컨테이너에서 호스트의 postgres에 닿으려면 같은 네트워크에 붙어야 합니다.
+    if (TEST_DB_NETWORK) args.push('--network', TEST_DB_NETWORK);
   }
 
   // ── 모드 분기 ───────────────────────────────────────────────────────

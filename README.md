@@ -473,6 +473,80 @@ catch(exception, host) {
 }
 ```
 
+## 14. 대상 레포가 DB를 쓰는 경우
+
+13번이 **오케스트레이터의** 상태를 다뤘다면, 이번엔 **대상 레포의** 테스트가
+DB를 필요로 하는 경우입니다. 둘은 목적도 대상도 다릅니다.
+
+| | 13번 (오케스트레이터 상태) | 14번 (대상 레포 테스트) |
+|---|---|---|
+| 누가 쓰나 | 오케스트레이터 | 에이전트 컨테이너 |
+| 환경변수 | `DATABASE_URL` | `TEST_DB_ADMIN_URL` |
+| 수명 | 계속 유지 | 실행마다 생성 → 삭제 |
+| 목적 | 처리 이력·중복 방지 | `npm test` 실행 |
+
+### 14-1. 왜 컨테이너마다 DB를 새로 만드는가
+
+에이전트가 도는 컨테이너에 운영 DB를 물려주면 안 됩니다. 거기서 실행되는 것은
+LLM이 만들어낸 코드이고, 테스트가 `TRUNCATE`나 `DROP TABLE`을 호출할 수도
+있습니다. 그렇다고 공용 테스트 DB를 쓰면 에러 두 건이 동시에 처리될 때 서로의
+데이터를 지웁니다.
+
+그래서 **실행마다 별도 DB를 만들고 끝나면 지웁니다.**
+
+```
+에러 A 도착 → 컨테이너 A → test_a1b2c3_x9k2  ─┐
+에러 B 도착 → 컨테이너 B → test_d4e5f6_p3m7  ─┴→ 같은 postgres, 다른 DB
+                                                  (끝나면 각자 삭제)
+```
+
+### 14-2. 설정
+
+```bash
+# .env — 컨테이너가 이 주소로 자기 DB를 만듭니다
+TEST_DB_ADMIN_URL=postgres://autofix:autofix@postgres:5432/postgres
+TEST_DB_NETWORK=demo-auto-fix-slack_default
+```
+
+> 주소가 `localhost:55432`가 아니라 `postgres:5432`인 점에 주의하세요.
+> 컨테이너 안에서 `localhost`는 자기 자신을 가리키므로, 같은 도커 네트워크에
+> 붙은 뒤 **서비스명**으로 접근해야 합니다. `TEST_DB_NETWORK`가 그 네트워크를
+> 지정합니다 (`docker network ls`로 확인).
+
+비워두면 테스트 DB 없이 동작합니다. `calculator.js` 같은 순수 로직만 있는
+레포라면 필요 없습니다.
+
+### 14-3. 동작
+
+```
+[testdb] 일회용 테스트 DB 생성 (test_e552b9af140c_mtsq9r2p)
+[analyze] 원인 분석 시작
+[fix] 코드 수정 시작
+[test] 테스트 실행          ← 방금 만든 DB에 붙어 실행
+[pr] PR 생성 시도
+```
+
+컨테이너의 [`entrypoint.js`](docker/entrypoint.js)가 에이전트 실행 전에 DB를
+만들고 `DATABASE_URL`을 주입한 뒤, 끝나면(실패해도) 삭제합니다.
+
+### 14-4. 데모용 DB 버그
+
+`sample-repo`에 환불을 빼지 않는 SQL 버그가 들어 있습니다.
+
+```javascript
+// src/order-repository.js — 환불(refund)도 더해버림
+SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE order_id = $1
+```
+
+에이전트는 이렇게 고칩니다.
+
+```sql
+SELECT COALESCE(SUM(CASE WHEN kind = 'refund' THEN -amount ELSE amount END), 0)
+```
+
+DB 없이는 재현조차 되지 않는 버그이므로, 테스트 DB 구성이 실제로 필요한지
+확인하기 좋은 예시입니다.
+
 ## 안전장치 (이미 코드에 들어있음)
 
 - **중복 실행 방지**: 같은 `fingerprint`는 처리 중이면 무시 (`store.js` — redis 락, 없으면 메모리)
