@@ -12,22 +12,42 @@
 
 ```
 demo-auto-fix-slack/
-├── sample-repo/          버그가 있는 대상 토이 레포 (git 저장소로 초기화됨)
-│   ├── src/calculator.js     ← 버그: add()가 뺄셈을 함
-│   └── test/calculator.test.js
+├── src/
+│   ├── orchestrator.js    Slack 이벤트 수신 + 단계별 알림 (Slack Bolt)
+│   ├── agent.js           에러 분석·재현·수정·검수·PR (Claude Agent SDK)
+│   ├── agent-docker.js    같은 에이전트를 격리된 컨테이너에서 실행 (12번)
+│   ├── store.js           중복 실행 방지(redis) + 처리 이력(postgres) (13번)
+│   ├── fingerprint.js     같은 에러를 같은 값으로 식별 (13-5)
+│   └── error-context.js   에러 시점 데이터 마스킹 후 전달 (15번)
 ├── scripts/
 │   ├── init-sample-repo.js       sample-repo를 git 저장소로 초기화 + npm install
 │   ├── simulate-error.js         "운영 서버 에러 발생"을 흉내내어 Slack에 전송
-│   └── run-agent-standalone.js   Slack 없이 에이전트만 단독 테스트
-├── src/
-│   ├── agent.js           Claude Agent SDK 실행 (분석·수정·테스트·커밋·PR)
-│   └── orchestrator.js    Slack 이벤트 수신 + 단계별 알림 (Slack Bolt)
+│   ├── reset-demo.js             PR·브랜치·이력·코드를 데모 시작 상태로 되돌림 (11번)
+│   ├── show-history.js           처리 이력 요약 출력
+│   └── run-agent-standalone.js   Slack 없이 에이전트만 단독 테스트 (9번)
+├── docker/
+│   ├── Dockerfile         에이전트 실행 이미지 (node + git + gh)
+│   ├── entrypoint.js      컨테이너 안에서 레포 준비 → 에이전트 실행 → 결과 출력
+│   └── initdb/            테스트 DB 초기 스키마 (14번)
+├── sample-repo/           버그가 있는 대상 레포 (별도 git 저장소)
+│   ├── src/calculator.js         ← 버그: add()가 뺄셈을 함
+│   ├── src/order-repository.js   ← 버그: 합계에서 환불을 빼지 않음
+│   ├── src/order-service.js      ← 버그: 상태 변경과 결제 기록이 한 트랜잭션이 아님
+│   ├── src/settlement.js         데이터 규칙 검증 (위반 시 context를 담아 throw)
+│   ├── db/schema.sql
+│   └── test/
+├── docker-compose.yml     redis + postgres (에이전트와 분리된 인프라)
 └── .env.example
 ```
 
+`sample-repo`의 세 버그는 각각 다른 종류입니다. `calculator.js`는 순수 로직,
+`order-repository.js`는 DB가 있어야 재현되는 쿼리 버그, `order-service.js`는
+잘못된 **데이터를 만들어내는** 버그입니다. 마지막 것은 에러가 터지는 곳
+(`settlement.js`)과 원인이 있는 곳이 달라, 에이전트가 추적해야 합니다 (15번).
+
 ## 2. 준비물
 
-- Node.js 18 이상
+- Node.js 20 이상 (`@slack/bolt` 5.x 요구사항)
 - Slack 워크스페이스 관리자 권한 (앱 하나 새로 만들 것)
 - 아래 둘 중 하나
   - Claude Pro/Max 구독 → `claude setup-token` (Claude Code CLI 설치 필요)
@@ -177,6 +197,9 @@ npm run orchestrator
 ```bash
 npm run simulate-error
 ```
+
+인자 없이 실행하면 가장 단순한 로직 버그(`calc`)를 보냅니다.
+DB 버그·데이터 이상 등 다른 시나리오는 15-4를 참고하세요.
 
 Slack 채널에 에러 메시지가 올라오고, 몇 초 뒤 같은 스레드에 단계별 알림이 달립니다.
 
@@ -406,9 +429,10 @@ DATABASE_URL=postgres://autofix:autofix@localhost:55432/autofix
 같은 에러가 짧은 시간에 여러 번 올라와도 한 번만 처리해야 합니다.
 `SET NX`로 락을 걸어 **동시에 요청이 와도 하나만 통과**합니다.
 
-락에는 TTL(기본 900초)이 걸려 있어, 처리 도중 오케스트레이터가 죽어도
-그 시간이 지나면 자동으로 풀립니다. 락이 영원히 남아 재시도를 막는 상황을
-피하기 위한 것입니다.
+락에는 TTL(`LOCK_TTL_SEC`, 기본 900초)이 걸려 있어, 처리 도중 오케스트레이터가
+죽어도 그 시간이 지나면 자동으로 풀립니다. 락이 영원히 남아 재시도를 막는
+상황을 피하기 위한 것입니다. 에이전트 실행이 이보다 오래 걸리는 환경이라면
+늘려야 합니다.
 
 ### 13-4. postgres가 하는 일 — 처리 이력
 
