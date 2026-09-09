@@ -37,7 +37,9 @@ demo-auto-fix-slack/
 │   ├── db/schema.sql
 │   └── test/
 ├── docker-compose.yml     redis + postgres (에이전트와 분리된 인프라)
-├── docs/구성도.md         실행 방식별 구성과 파일 배치
+├── docs/
+│   ├── 구성도.md          실행 방식별 구성과 파일 배치
+│   └── 비용-분석.md       비용을 어떻게 줄였고 어떻게 확인하나
 └── .env.example
 ```
 
@@ -524,6 +526,9 @@ PR: https://github.com/felix-y-s/autofix-demo/pull/20
 > 개인 설정이 크면 그만큼이 매 호출의 프롬프트에 실려 비용이 됩니다 —
 > 같은 시나리오에서 $1.39 → $0.44로 차이가 났습니다. 실행하는 사람마다
 > 결과가 달라지는 문제도 함께 막습니다.
+
+어떻게 원인을 찾았고 차이를 직접 확인하려면 어떻게 하는지는
+[docs/비용-분석.md](docs/비용-분석.md)에 정리했습니다.
 
 
 ### 13-6. fingerprint를 어떻게 만드는가
