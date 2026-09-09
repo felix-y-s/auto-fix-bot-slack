@@ -160,8 +160,11 @@ app.event('message', async ({ event, client }) => {
   }
 
   const thread_ts = event.ts;
-  const notify = (text) =>
-    client.chat.postMessage({ channel: event.channel, thread_ts, text });
+  // markdown_text로 보내면 Slack이 마크다운을 해석해 렌더링합니다.
+  // 에이전트 응답에는 ##, **굵게**, - 목록이 섞여 오는데, text 필드로 보내면
+  // 이 기호들이 화면에 그대로 노출됩니다. (text와 함께 쓸 수 없습니다)
+  const notify = (markdown_text) =>
+    client.chat.postMessage({ channel: event.channel, thread_ts, markdown_text });
 
   console.log(`\n▶️  새 에러 처리 시작: ${payload.fingerprint}`);
 
