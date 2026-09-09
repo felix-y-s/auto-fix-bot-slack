@@ -138,7 +138,7 @@ export async function recordFinish(id, result, status) {
     `UPDATE fix_runs SET
        status = $2, branch = $3, tests_passed = $4, pr_url = $5, skip_reason = $6,
        cost_usd = $7, input_tokens = $8, output_tokens = $9,
-       cache_read_tokens = $10, cache_write_tokens = $11,
+       cache_read_tokens = $10, cache_write_tokens = $11, models = $12,
        finished_at = now(),
        duration_ms = EXTRACT(EPOCH FROM (now() - started_at)) * 1000
      WHERE id = $1`,
@@ -154,6 +154,7 @@ export async function recordFinish(id, result, status) {
       usage?.output ?? null,
       usage?.cacheRead ?? null,
       usage?.cacheWrite ?? null,
+      usage?.models?.join(', ') || null,
     ],
   ).catch(() => {});
 }

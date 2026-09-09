@@ -86,6 +86,9 @@ const PHASE_LABEL = {
   done: '✅ 처리 완료',
 };
 
+// 사용량을 단계별로 보여줄 때 쓰는 이름입니다.
+const STAGE_LABEL = { reproduce: '재현', fix: '수정~PR' };
+
 /**
  * 큰 토큰 수를 읽기 쉽게 줄입니다. (152300 → "152K")
  * @param {number} n 토큰 수
@@ -106,7 +109,7 @@ function shortenTokens(n) {
  * @param {object} usage 이번 실행 사용량 (agent.js가 채움)
  * @returns {Promise<string>} 표시할 줄, 사용량이 없으면 빈 문자열
  */
-async function formatUsage(usage) {
+async function formatUsage(usage, byStage) {
   if (!usage?.costUSD) return '';
 
   // 캐시 읽기(재사용)와 쓰기(새로 만듦)는 가격이 10배 이상 다릅니다.
@@ -120,6 +123,20 @@ async function formatUsage(usage) {
     `💰 이번 실행: $${usage.costUSD.toFixed(2)} · 토큰 ${shortenTokens(total)}\n` +
     `   입력 ${shortenTokens(usage.input)} / 출력 ${shortenTokens(usage.output)} · ` +
     `캐시 재사용 ${shortenTokens(read)} / 신규 ${shortenTokens(write)}`;
+
+  // 어느 단계가 비싼지 보여줍니다. 프롬프트를 줄여야 할 곳을 찾는 단서입니다.
+  for (const [stage, u] of Object.entries(byStage ?? {})) {
+    if (!u?.costUSD) continue;
+    const cache = (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+    line +=
+      `\n   · ${STAGE_LABEL[stage] ?? stage}: $${u.costUSD.toFixed(2)} ` +
+      `(출력 ${shortenTokens(u.output)} / 캐시 ${shortenTokens(cache)})`;
+  }
+
+  // 서브에이전트가 다른 모델을 쓸 수 있어 실제로 쓰인 것을 모두 적습니다.
+  if (usage.models?.length) {
+    line += `\n   모델: ${usage.models.join(', ')}`;
+  }
 
   // 캐시를 재사용하지 못하고 계속 새로 만들면 같은 작업이 몇 배 비싸집니다.
   if (write > read && write > 100_000) {
@@ -250,7 +267,7 @@ app.event('message', async ({ event, client }) => {
     }
     // 사용량은 어느 결과든 표시합니다. 사람에게 넘긴 경우에도
     // 토큰은 이미 쓴 것이므로 다음 실행 여력 판단에 필요합니다.
-    const usageLine = await formatUsage(result.usage);
+    const usageLine = await formatUsage(result.usage, result.usageByStage);
     if (usageLine) lines.push('', usageLine);
 
     // Slack에 보낸 것과 같은 내용을 콘솔에도 남깁니다.

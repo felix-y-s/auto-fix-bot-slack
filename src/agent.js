@@ -183,8 +183,9 @@ export async function runFixAgent(payload, onPhase = () => {}) {
   const errorBlock = `<error>\n${JSON.stringify(payload, null, 2)}\n</error>`;
   const changed = { source: new Set(), test: new Set() };
   const toolFailures = [];
-  // 두 번의 query() 호출과 서브에이전트 사용량을 한곳에 누적합니다.
-  const usage = emptyUsage();
+  // 단계별로 따로 셉니다. 어느 단계가 비싼지 보이지 않으면
+  // 프롬프트를 줄여야 할 곳을 찾을 수 없습니다.
+  const usageByStage = { reproduce: emptyUsage(), fix: emptyUsage() };
 
   // ── 1차: 재현 ───────────────────────────────────────────────────────
   // 소스 수정 도구를 주지 않습니다. 테스트만 쓸 수 있으므로
@@ -195,7 +196,7 @@ export async function runFixAgent(payload, onPhase = () => {}) {
     ...reproduceQuery(payload, errorBlock),
     changed,
     toolFailures,
-    usage,
+    usage: usageByStage.reproduce,
   });
 
   // ★ 유일한 코드 검사입니다.
@@ -210,7 +211,8 @@ export async function runFixAgent(payload, onPhase = () => {}) {
       detail: reproText.slice(-2000),
       changed,
       toolFailures,
-      usage,
+      usage: sumUsage(Object.values(usageByStage)),
+      usageByStage,
     });
   }
 
@@ -224,7 +226,8 @@ export async function runFixAgent(payload, onPhase = () => {}) {
       detail: `변경된 파일: ${[...changed.source].join(', ')}`,
       changed,
       toolFailures,
-      usage,
+      usage: sumUsage(Object.values(usageByStage)),
+      usageByStage,
     });
   }
 
@@ -239,7 +242,7 @@ export async function runFixAgent(payload, onPhase = () => {}) {
     ...fixQuery(errorBlock, reproTests, branch, canCreatePr),
     changed: changedInFix,
     toolFailures,
-    usage,
+    usage: usageByStage.fix,
     onPhase,
   });
 
@@ -256,7 +259,8 @@ export async function runFixAgent(payload, onPhase = () => {}) {
       detail: `변경된 테스트: ${tampered.join(', ')}`,
       changed: changedInFix,
       toolFailures,
-      usage,
+      usage: sumUsage(Object.values(usageByStage)),
+      usageByStage,
     });
   }
 
@@ -268,7 +272,8 @@ export async function runFixAgent(payload, onPhase = () => {}) {
       detail: fixText.slice(-2000),
       changed: changedInFix,
       toolFailures,
-      usage,
+      usage: sumUsage(Object.values(usageByStage)),
+      usageByStage,
     });
   }
 
@@ -289,7 +294,8 @@ export async function runFixAgent(payload, onPhase = () => {}) {
       ? undefined
       : describePrFailure(toolFailures, canCreatePr, fixText),
     toolFailures,
-    usage,
+    usage: sumUsage(Object.values(usageByStage)),
+    usageByStage,
     summary: fixText.slice(-1500),
   };
 }
@@ -400,7 +406,29 @@ async function runQuery({
  * @returns {object} 0으로 초기화된 집계
  */
 function emptyUsage() {
-  return { costUSD: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  // models: 실제로 쓰인 모델 이름들 (서브에이전트가 다른 모델을 쓸 수 있음)
+  return { costUSD: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, models: [] };
+}
+
+/**
+ * 여러 단계의 사용량을 하나로 합칩니다.
+ * @param {object[]} list 합칠 집계들
+ * @returns {object} 합산 결과
+ */
+function sumUsage(list) {
+  const total = emptyUsage();
+  for (const u of list) {
+    if (!u) continue;
+    total.costUSD += u.costUSD;
+    total.input += u.input;
+    total.output += u.output;
+    total.cacheRead += u.cacheRead;
+    total.cacheWrite += u.cacheWrite;
+    for (const m of u.models) {
+      if (!total.models.includes(m)) total.models.push(m);
+    }
+  }
+  return total;
 }
 
 /**
@@ -414,12 +442,14 @@ function emptyUsage() {
  * @param {object} result SDK의 result 메시지
  */
 function addUsage(total, result) {
-  for (const model of Object.values(result?.modelUsage ?? {})) {
+  // modelUsage의 키가 모델 이름입니다 (예: 'claude-sonnet-5').
+  for (const [name, model] of Object.entries(result?.modelUsage ?? {})) {
     total.costUSD += model.costUSD ?? 0;
     total.input += model.inputTokens ?? 0;
     total.output += model.outputTokens ?? 0;
     total.cacheRead += model.cacheReadInputTokens ?? 0;
     total.cacheWrite += model.cacheCreationInputTokens ?? 0;
+    if (!total.models.includes(name)) total.models.push(name);
   }
 }
 
@@ -461,7 +491,9 @@ function reportPhase(input, onPhase) {
  * @param {object} params 결과 재료
  * @returns {object} 처리 결과
  */
-function handOverToHuman({ branch, reason, detail, changed, toolFailures, usage }) {
+function handOverToHuman({
+  branch, reason, detail, changed, toolFailures, usage, usageByStage,
+}) {
   return {
     branch,
     needsHuman: true,
@@ -472,6 +504,7 @@ function handOverToHuman({ branch, reason, detail, changed, toolFailures, usage 
     prSkipReason: '사람 확인이 필요해 PR을 만들지 않았습니다.',
     toolFailures,
     usage,
+    usageByStage,
     summary: detail.slice(-1500),
   };
 }

@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS fix_runs (
   input_tokens       INTEGER,
   output_tokens      INTEGER,
   cache_read_tokens  INTEGER,             -- 재사용 (저렴)
-  cache_write_tokens INTEGER              -- 새로 만듦 (비쌈)
+  cache_write_tokens INTEGER,             -- 새로 만듦 (비쌈)
+  models             TEXT                 -- 실제로 쓰인 모델 (쉼표로 구분)
 );
 
 -- 이미 만들어진 DB에도 컬럼을 더합니다 (스키마는 컨테이너 최초 생성 시에만 실행됨).
@@ -48,6 +49,7 @@ ALTER TABLE fix_runs ADD COLUMN IF NOT EXISTS input_tokens       INTEGER;
 ALTER TABLE fix_runs ADD COLUMN IF NOT EXISTS output_tokens      INTEGER;
 ALTER TABLE fix_runs ADD COLUMN IF NOT EXISTS cache_read_tokens  INTEGER;
 ALTER TABLE fix_runs ADD COLUMN IF NOT EXISTS cache_write_tokens INTEGER;
+ALTER TABLE fix_runs ADD COLUMN IF NOT EXISTS models             TEXT;
 
 -- 같은 에러의 과거 처리 내역을 최신순으로 찾기 위한 인덱스
 CREATE INDEX IF NOT EXISTS idx_fix_runs_fingerprint
