@@ -4,7 +4,7 @@ import { runFixAgent } from './agent.js';
 import { runFixAgentInDocker } from './agent-docker.js';
 import {
   initStore, closeStore, acquireLock, releaseLock,
-  recordStart, recordFinish, findPreviousRuns,
+  recordStart, recordFinish, findPreviousRuns, getCostSummary,
 } from './store.js';
 
 const { App } = pkg;
@@ -85,6 +85,56 @@ const PHASE_LABEL = {
   pr: '📤 4/4 PR 생성',
   done: '✅ 처리 완료',
 };
+
+/**
+ * 큰 토큰 수를 읽기 쉽게 줄입니다. (152300 → "152K")
+ * @param {number} n 토큰 수
+ * @returns {string} 축약된 표기
+ */
+function shortenTokens(n) {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(n);
+}
+
+/**
+ * 이번 실행의 사용량과 최근 누적을 Slack용 문자열로 만듭니다.
+ *
+ * 구독 요금제의 잔여 한도는 SDK로 알 수 없으므로(README 13-6),
+ * 평균 비용을 보여줘 다음 실행 여력을 직접 가늠하도록 합니다.
+ *
+ * @param {object} usage 이번 실행 사용량 (agent.js가 채움)
+ * @returns {Promise<string>} 표시할 줄, 사용량이 없으면 빈 문자열
+ */
+async function formatUsage(usage) {
+  if (!usage?.costUSD) return '';
+
+  // 캐시 읽기(재사용)와 쓰기(새로 만듦)는 가격이 10배 이상 다릅니다.
+  // 쓰기가 읽기보다 많으면 캐시가 계속 새로 만들어지고 있다는 뜻이라
+  // 비용이 크게 늘어납니다 — 그래서 나눠서 보여줍니다.
+  const read = usage.cacheRead ?? 0;
+  const write = usage.cacheWrite ?? 0;
+  const total = usage.input + usage.output + read + write;
+
+  let line =
+    `💰 이번 실행: $${usage.costUSD.toFixed(2)} · 토큰 ${shortenTokens(total)}\n` +
+    `   입력 ${shortenTokens(usage.input)} / 출력 ${shortenTokens(usage.output)} · ` +
+    `캐시 재사용 ${shortenTokens(read)} / 신규 ${shortenTokens(write)}`;
+
+  // 캐시를 재사용하지 못하고 계속 새로 만들면 같은 작업이 몇 배 비싸집니다.
+  if (write > read && write > 100_000) {
+    line += '\n   ⚠️ 캐시 재사용률이 낮습니다 — 비용이 커질 수 있습니다';
+  }
+
+  // 이번 실행은 아직 기록 전이므로 직전까지의 누적입니다.
+  const summary = await getCostSummary(10).catch(() => null);
+  if (summary) {
+    line +=
+      `\n   최근 ${summary.count}건 누적: $${summary.totalUSD.toFixed(2)} · ` +
+      `평균 $${summary.avgUSD.toFixed(2)}`;
+  }
+  return line;
+}
 
 app.event('message', async ({ event, client }) => {
   // Incoming Webhook으로 온 메시지는 subtype이 'bot_message'로 들어옵니다.
@@ -195,6 +245,16 @@ app.event('message', async ({ event, client }) => {
         console.log(`   - ${f.tool} ${f.command}: ${f.error.slice(0, 200)}`);
       }
     }
+    // 사용량은 어느 결과든 표시합니다. 사람에게 넘긴 경우에도
+    // 토큰은 이미 쓴 것이므로 다음 실행 여력 판단에 필요합니다.
+    const usageLine = await formatUsage(result.usage);
+    if (usageLine) lines.push('', usageLine);
+
+    // Slack에 보낸 것과 같은 내용을 콘솔에도 남깁니다.
+    // Slack에만 보내면 나중에 로그로 원인을 추적할 수 없습니다
+    // (특히 needsHuman 사유는 여기 말고는 남는 곳이 없습니다).
+    console.log(lines.join('\n'));
+
     await notify(lines.join('\n'));
 
     // 결과를 status에 그대로 반영합니다. 전부 'succeeded'로 적으면
@@ -209,6 +269,9 @@ app.event('message', async ({ event, client }) => {
     await recordFinish(runId, result, status);
     console.log(`✅ 완료: ${payload.fingerprint} (${status})`);
   } catch (err) {
+    // 메시지를 먼저 한 줄로 찍습니다. 스택만 찍으면 긴 출력에 묻혀
+    // 실제 사유(세션 한도, 인증 만료 등)를 놓치기 쉽습니다.
+    console.error(`❌ 처리 실패: ${payload.fingerprint} — ${err.message}`);
     console.error(err);
     await notify(`❌ 처리 중 오류 발생: ${err.message} — 사람 확인 필요`);
     await recordFinish(runId, null, 'failed');
