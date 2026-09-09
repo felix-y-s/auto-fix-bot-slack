@@ -203,12 +203,11 @@ export async function runFixAgent(payload, onPhase = () => {}) {
   // 재현하지 못한 채 고치면 그 수정이 맞는지 확인할 방법이 없습니다.
   const reproduced = /^REPRODUCED:\s*yes/im.test(reproText);
   if (!reproduced) {
-    onPhase('done');
     return handOverToHuman({
       branch,
       reason:
         '재현 불가 — 실패하는 테스트를 만들지 못해 수정을 진행하지 않았습니다.',
-      detail: reproText.slice(-2000),
+      detail: lastLines(reproText, 20),
       changed,
       toolFailures,
       usage: sumUsage(Object.values(usageByStage)),
@@ -218,7 +217,6 @@ export async function runFixAgent(payload, onPhase = () => {}) {
 
   // 재현 단계에서 소스를 건드렸다면 검증 순서가 깨진 것입니다.
   if (changed.source.size > 0) {
-    onPhase('done');
     return handOverToHuman({
       branch,
       reason:
@@ -246,8 +244,6 @@ export async function runFixAgent(payload, onPhase = () => {}) {
     onPhase,
   });
 
-  onPhase('done');
-
   // 수정 단계에서 재현 테스트를 건드렸다면 검증이 무효입니다.
   // (기대값을 바꿔 통과시키는 것을 막습니다)
   const tampered = reproTests.filter((f) => changedInFix.test.has(f));
@@ -269,7 +265,7 @@ export async function runFixAgent(payload, onPhase = () => {}) {
     return handOverToHuman({
       branch,
       reason: needsHuman[1].trim(),
-      detail: fixText.slice(-2000),
+      detail: lastLines(fixText, 20),
       changed: changedInFix,
       toolFailures,
       usage: sumUsage(Object.values(usageByStage)),
@@ -343,15 +339,6 @@ async function runQuery({
     options: {
       cwd: TARGET_REPO_DIR,
       permissionMode: 'dontAsk',
-      // 대상 레포의 CLAUDE.md만 읽고, 실행하는 사람의 개인 설정
-      // (~/.claude/*.md)은 싣지 않습니다.
-      //
-      // 생략하면 CLI처럼 user/project/local을 모두 불러오는데,
-      // 개인 설정이 크면 그만큼이 매 호출의 프롬프트에 들어갑니다.
-      //
-      // 개인 설정은 이 에이전트의 동작과 무관하고, 실행하는 사람마다
-      // 달라져 결과가 재현되지 않는 문제도 있습니다.
-      settingSources: ['project'],
       allowedTools: [...tools, 'Agent'],
       agents: SUBAGENTS,
       maxTurns,
@@ -510,6 +497,17 @@ function handOverToHuman({
 }
 
 /**
+ * 텍스트의 마지막 몇 줄을 잘라냅니다.
+ * 글자 수로 자르면 문장 중간이 끊겨 읽을 수 없게 되므로 줄 단위로 끊습니다.
+ * @param {string} text 원문
+ * @param {number} n 남길 줄 수
+ * @returns {string} 마지막 n줄
+ */
+function lastLines(text, n) {
+  return String(text ?? '').trim().split('\n').slice(-n).join('\n').trim();
+}
+
+/**
  * PR이 만들어지지 않은 이유를 설명합니다.
  * 도구가 실패했으면 그 원문을, 아예 시도하지 않았으면 에이전트가 남긴
  * 설명을 그대로 보여줍니다. "원인 미상"으로 끝내면 확인할 방법이 없습니다.
@@ -534,9 +532,13 @@ function describePrFailure(failures, canCreatePr, agentText = '') {
   }
 
   // 2) 시도조차 안 한 경우 — 에이전트가 이유를 적어놨을 것이므로 그것을 보여줍니다.
-  const tail = agentText.trim().slice(-700);
+  //
+  // 코드블록으로 감싸지 않습니다. Slack에 markdown_text로 보내므로 응답 안의
+  // 마크다운이 그대로 렌더링되고, 코드블록으로 감싸면 오히려 깨집니다.
+  // 자를 때도 문장 중간이 아니라 줄 단위로 끊습니다.
+  const tail = lastLines(agentText, 12);
   return tail
-    ? `에이전트가 PR 생성을 시도하지 않았습니다. 마지막 응답:\n\`\`\`${tail}\`\`\``
+    ? `에이전트가 PR 생성을 시도하지 않았습니다. 마지막 응답:\n\n${tail}`
     : '에이전트가 PR 생성을 시도하지 않았고 설명도 남기지 않았습니다 — 콘솔 로그를 확인하세요.';
 }
 

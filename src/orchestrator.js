@@ -83,8 +83,9 @@ const PHASE_LABEL = {
   fix: '🛠 2/4 코드 수정',
   review: '🔎 3/4 수정 검수',
   pr: '📤 4/4 PR 생성',
-  done: '✅ 처리 완료',
 };
+// 'done'은 없습니다. 완료는 최종 결과 메시지(브랜치·테스트·PR·사용량)가
+// 알리므로, 별도 단계 알림을 보내면 "처리 완료"가 두 번 찍힙니다.
 
 // 사용량을 단계별로 보여줄 때 쓰는 이름입니다.
 const STAGE_LABEL = { reproduce: '재현', fix: '수정~PR' };
@@ -265,17 +266,20 @@ app.event('message', async ({ event, client }) => {
         console.log(`   - ${f.tool} ${f.command}: ${f.error.slice(0, 200)}`);
       }
     }
-    // 사용량은 어느 결과든 표시합니다. 사람에게 넘긴 경우에도
-    // 토큰은 이미 쓴 것이므로 다음 실행 여력 판단에 필요합니다.
-    const usageLine = await formatUsage(result.usage, result.usageByStage);
-    if (usageLine) lines.push('', usageLine);
-
     // Slack에 보낸 것과 같은 내용을 콘솔에도 남깁니다.
     // Slack에만 보내면 나중에 로그로 원인을 추적할 수 없습니다
     // (특히 needsHuman 사유는 여기 말고는 남는 곳이 없습니다).
     console.log(lines.join('\n'));
-
     await notify(lines.join('\n'));
+
+    // 사용량은 별도 메시지로 보냅니다. 결과 설명이 길어지면(사람 확인이
+    // 필요한 경우가 특히 그렇습니다) 끝에 붙은 비용이 묻히기 때문입니다.
+    // 어느 결과든 보냅니다 — 중간에 멈췄어도 토큰은 이미 썼습니다.
+    const usageLine = await formatUsage(result.usage, result.usageByStage);
+    if (usageLine) {
+      console.log(usageLine);
+      await notify(usageLine).catch(() => {});
+    }
 
     // 결과를 status에 그대로 반영합니다. 전부 'succeeded'로 적으면
     // "사람에게 넘긴 에러"까지 해결된 것으로 기록되어, 다음에 같은 에러가
