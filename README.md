@@ -37,8 +37,12 @@ demo-auto-fix-slack/
 │   ├── db/schema.sql
 │   └── test/
 ├── docker-compose.yml     redis + postgres (에이전트와 분리된 인프라)
+├── docs/구성도.md         실행 방식별 구성과 파일 배치
 └── .env.example
 ```
+
+> 어떤 파일이 어디서 도는지는 [docs/구성도.md](docs/구성도.md)에 `local`/`docker`
+> 모드별로 정리해 두었습니다.
 
 `sample-repo`의 세 버그는 각각 다른 종류입니다. `calculator.js`는 순수 로직,
 `order-repository.js`는 DB가 있어야 재현되는 쿼리 버그, `order-service.js`는
