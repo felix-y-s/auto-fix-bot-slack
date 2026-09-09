@@ -69,12 +69,20 @@ function parseErrorPayload(event) {
   return null;
 }
 
+// 처리 단계는 reproduce → fix → review → pr 네 개입니다 (agent.js).
+// 앞의 준비 단계(clone/install/testdb/prepare)는 docker 모드에서만 나오고
+// 실행 조건에 따라 개수가 달라지므로 번호를 붙이지 않습니다 (entrypoint.js).
 const PHASE_LABEL = {
-  analyze: '🔍 1/4 원인 분석 시작',
-  branch: '🌿 브랜치 생성',
-  fix: '🛠 2/4 코드 수정 시작',
-  test: '🧪 3/4 테스트 실행',
-  pr: '📤 4/4 PR 생성 시도',
+  // 준비 (docker 모드 전용)
+  clone: '📥 레포 받는 중',
+  install: '📦 의존성 설치',
+  testdb: '🗄 테스트 DB 준비',
+  prepare: '📂 레포 준비',
+  // 처리
+  reproduce: '🧪 1/4 재현 테스트 작성',
+  fix: '🛠 2/4 코드 수정',
+  review: '🔎 3/4 수정 검수',
+  pr: '📤 4/4 PR 생성',
   done: '✅ 처리 완료',
 };
 
@@ -110,6 +118,9 @@ app.event('message', async ({ event, client }) => {
   // 같은 에러를 이미 성공적으로 고쳤다면 다시 돌리지 않습니다.
   // 이미 수정된 코드를 재분석하는 것은 시간과 토큰만 쓰고,
   // 고칠 것이 없어 커밋도 PR도 만들어지지 않기 때문입니다.
+  //
+  // 'succeeded'만 건너뜁니다. needs_human(사람에게 넘김) / incomplete(커밋 안 됨) /
+  // failed는 아직 해결되지 않은 상태이므로 다시 시도해야 합니다.
   const previous = await findPreviousRuns(payload.fingerprint);
   const lastRun = previous[0];
 
@@ -150,31 +161,53 @@ app.event('message', async ({ event, client }) => {
       );
     });
 
-    // 코드를 고치지 않았다면 "완료"가 아니라 "변경 없음"으로 알립니다.
-    const lines = result.codeChanged === false
+    // 코드로 고칠 문제가 아니라고 판단한 경우가 가장 먼저입니다.
+    // 데이터 이상이나 스키마 문제는 자동 수정 대상이 아닙니다.
+    const lines = result.needsHuman
       ? [
-          `ℹ️ 변경 없음 — ${result.prSkipReason}`,
-          '이미 고쳐진 상태이거나, 에러 내용만으로는 수정할 지점을 찾지 못했습니다.',
+          '🙋 사람 확인이 필요합니다 — 코드 수정으로 해결되지 않는 문제로 판단했습니다.',
+          '',
+          result.humanReason ?? '(근거 없음)',
         ]
-      : [
-          `✅ 처리 완료 — 브랜치 \`${result.branch}\``,
-          result.testsPassed ? '테스트: 통과 ✅' : '테스트: 결과 불확실 — 세션 로그 확인 필요 ⚠️',
-          result.prUrl
-            ? `PR: ${result.prUrl}`
-            : `PR: 생성 안 됨 — ${result.prSkipReason}`,
-        ];
+      : result.codeChanged === false
+        ? [
+            `ℹ️ 변경 없음 — ${result.prSkipReason}`,
+            '이미 고쳐진 상태이거나, 에러 내용만으로는 수정할 지점을 찾지 못했습니다.',
+          ]
+        : [
+            // 커밋되지 않았다면 수정이 워킹 트리에만 있어 "완료"가 아닙니다.
+            result.committed === false
+              ? `⚠️ 수정했으나 커밋되지 않음 — 브랜치 \`${result.branch}\``
+              : `✅ 처리 완료 — 브랜치 \`${result.branch}\``,
+            result.testsPassed
+              ? '✅ 테스트: 통과'
+              : '⚠️ 테스트: 결과 불확실 — 세션 로그 확인 필요',
+            result.prUrl
+              ? `PR: ${result.prUrl}`
+              : `PR: 생성 안 됨 — ${result.prSkipReason}`,
+          ];
 
     // Slack에는 PR 실패 사유만 요약해 보내므로,
     // 콘솔에는 모든 도구 실패를 남겨 디버깅을 돕습니다.
     if (result.toolFailures?.length) {
-      console.log(`⚠️  도구 실패 ${result.toolFailures.length}건:`);
+      console.log(`⚠️ 도구 실패 ${result.toolFailures.length}건:`);
       for (const f of result.toolFailures) {
         console.log(`   - ${f.tool} ${f.command}: ${f.error.slice(0, 200)}`);
       }
     }
     await notify(lines.join('\n'));
-    await recordFinish(runId, result, 'succeeded');
-    console.log(`✅ 완료: ${payload.fingerprint}`);
+
+    // 결과를 status에 그대로 반영합니다. 전부 'succeeded'로 적으면
+    // "사람에게 넘긴 에러"까지 해결된 것으로 기록되어, 다음에 같은 에러가
+    // 왔을 때 재발 건너뛰기에 걸려 조용히 무시됩니다.
+    const status = result.needsHuman
+      ? 'needs_human'
+      : result.committed === false
+        ? 'incomplete'
+        : 'succeeded';
+
+    await recordFinish(runId, result, status);
+    console.log(`✅ 완료: ${payload.fingerprint} (${status})`);
   } catch (err) {
     console.error(err);
     await notify(`❌ 처리 중 오류 발생: ${err.message} — 사람 확인 필요`);
@@ -198,8 +231,8 @@ console.log(
     : '   실행 방식: 🖥  local (이 프로세스 안에서 직접 실행)',
 );
 console.log(
-  `   중복 방지: ${store.redis ? '🔴 redis' : '메모리 (이 프로세스 한정)'}` +
-  ` | 처리 이력: ${store.postgres ? '🐘 postgres' : '기록 안 함'}`,
+  `   중복 방지: ${store.redis ? '🟢 redis' : '메모리 (이 프로세스 한정)'}` +
+    ` | 처리 이력: ${store.postgres ? '🐘 postgres' : '기록 안 함'}`,
 );
 if (!store.redis || !store.postgres) {
   console.log('   ℹ️  인프라를 쓰려면 npm run infra:up 후 .env의 REDIS_URL / DATABASE_URL을 채우세요.');

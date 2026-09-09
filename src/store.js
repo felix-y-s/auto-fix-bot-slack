@@ -122,7 +122,12 @@ export async function recordStart(payload, meta = {}) {
  * 처리 결과를 기록합니다.
  * @param {number|null} id recordStart가 돌려준 id
  * @param {object} result 에이전트 실행 결과
- * @param {string} status succeeded | failed
+ * @param {string} status 아래 넷 중 하나.
+ *   succeeded    수정하고 커밋까지 마침
+ *   needs_human  코드로 고칠 문제가 아니라고 판단해 사람에게 넘김
+ *   incomplete   고치긴 했으나 커밋되지 않아 수정이 워킹 트리에만 있음
+ *   failed       처리 중 예외 발생
+ *   재발 감지는 succeeded 만 "이미 해결됨"으로 봅니다 (orchestrator.js).
  */
 export async function recordFinish(id, result, status) {
   if (!pool || id == null) return;

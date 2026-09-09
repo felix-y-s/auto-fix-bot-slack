@@ -15,12 +15,17 @@
 // 모드는 오케스트레이터가 -v 마운트 여부로 결정하며, 여기서는 /work 상태만 보고 판별합니다.
 //
 // 실행: node entrypoint.js '<에러 페이로드 JSON>'
-import { runFixAgent } from './agent.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import pg from 'pg';
 
 const WORK_DIR = '/work';
+
+// 컨테이너 안에서 레포는 항상 /work 입니다.
+// agent.js는 import되는 순간 TARGET_REPO_DIR을 읽어 경로를 고정하므로,
+// 반드시 그 전에 설정해야 합니다. (그래서 static import를 쓸 수 없습니다)
+process.env.TARGET_REPO_DIR = WORK_DIR;
+const { runFixAgent } = await import('./agent.js');
 
 /**
  * 오케스트레이터가 파싱할 수 있도록 한 줄 JSON으로 출력합니다.
