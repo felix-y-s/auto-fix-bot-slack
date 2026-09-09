@@ -371,6 +371,27 @@ async function runQuery({
             ],
           },
         ],
+        // 실행 전에 막힌 경우입니다. PostToolUseFailure는 실행된 뒤의
+        // 실패만 잡으므로, 거부는 여기서만 보입니다.
+        // (에이전트가 "도구가 거부됐다"고 보고해도 기록이 없던 이유)
+        PermissionDenied: [
+          {
+            hooks: [
+              async (input) => {
+                const denial = {
+                  tool: input.tool_name,
+                  command: input.tool_input?.command ?? '',
+                  error: `거부됨: ${input.reason ?? '(사유 없음)'}`,
+                };
+                toolFailures.push(denial);
+                console.error(
+                  `🚫 도구 거부: ${denial.tool} ${denial.command} — ${input.reason ?? '(사유 없음)'}`,
+                );
+                return {};
+              },
+            ],
+          },
+        ],
       },
     },
   });
