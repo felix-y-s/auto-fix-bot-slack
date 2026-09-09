@@ -26,8 +26,28 @@ CREATE TABLE IF NOT EXISTS fix_runs (
 
   started_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   finished_at   TIMESTAMPTZ,
-  duration_ms   INTEGER
+  duration_ms   INTEGER,
+
+  -- 토큰 사용량. 잔여 한도는 조회할 수 없으므로(README 13-6),
+  -- 누적 비용과 평균으로 "앞으로 몇 번 더 돌릴 수 있는지"를 가늠합니다.
+  --
+  -- 캐시 읽기와 쓰기를 나누는 이유: 가격이 10배 이상 다릅니다.
+  -- 읽기는 입력의 0.1배(절약), 쓰기는 1.25배(추가 비용)입니다.
+  -- 합쳐 두면 "캐시를 잘 쓰는 중"과 "캐시를 반복해 새로 만드는 중"을
+  -- 구분할 수 없어 비용 급증의 원인을 찾지 못합니다.
+  cost_usd           NUMERIC(10, 4),
+  input_tokens       INTEGER,
+  output_tokens      INTEGER,
+  cache_read_tokens  INTEGER,             -- 재사용 (저렴)
+  cache_write_tokens INTEGER              -- 새로 만듦 (비쌈)
 );
+
+-- 이미 만들어진 DB에도 컬럼을 더합니다 (스키마는 컨테이너 최초 생성 시에만 실행됨).
+ALTER TABLE fix_runs ADD COLUMN IF NOT EXISTS cost_usd           NUMERIC(10, 4);
+ALTER TABLE fix_runs ADD COLUMN IF NOT EXISTS input_tokens       INTEGER;
+ALTER TABLE fix_runs ADD COLUMN IF NOT EXISTS output_tokens      INTEGER;
+ALTER TABLE fix_runs ADD COLUMN IF NOT EXISTS cache_read_tokens  INTEGER;
+ALTER TABLE fix_runs ADD COLUMN IF NOT EXISTS cache_write_tokens INTEGER;
 
 -- 같은 에러의 과거 처리 내역을 최신순으로 찾기 위한 인덱스
 CREATE INDEX IF NOT EXISTS idx_fix_runs_fingerprint

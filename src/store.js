@@ -132,9 +132,13 @@ export async function recordStart(payload, meta = {}) {
 export async function recordFinish(id, result, status) {
   if (!pool || id == null) return;
 
+  const usage = result?.usage;
+
   await pool.query(
     `UPDATE fix_runs SET
        status = $2, branch = $3, tests_passed = $4, pr_url = $5, skip_reason = $6,
+       cost_usd = $7, input_tokens = $8, output_tokens = $9,
+       cache_read_tokens = $10, cache_write_tokens = $11,
        finished_at = now(),
        duration_ms = EXTRACT(EPOCH FROM (now() - started_at)) * 1000
      WHERE id = $1`,
@@ -145,6 +149,11 @@ export async function recordFinish(id, result, status) {
       result?.testsPassed ?? null,
       result?.prUrl ?? null,
       result?.prSkipReason ?? null,
+      usage?.costUSD ?? null,
+      usage?.input ?? null,
+      usage?.output ?? null,
+      usage?.cacheRead ?? null,
+      usage?.cacheWrite ?? null,
     ],
   ).catch(() => {});
 }
@@ -168,6 +177,37 @@ export async function findPreviousRuns(fingerprint) {
   ).catch(() => ({ rows: [] }));
 
   return rows;
+}
+
+/**
+ * 최근 실행들의 비용 합계와 평균을 구합니다.
+ *
+ * 구독 요금제의 잔여 한도는 SDK로 조회할 수 없습니다(README 13-6).
+ * 대신 평균 비용을 알면 "앞으로 몇 번 더 돌릴 수 있는지"를 직접 가늠할 수 있습니다.
+ *
+ * @param {number} limit 집계할 최근 실행 수
+ * @returns {Promise<{count: number, totalUSD: number, avgUSD: number}|null>}
+ *   집계 결과, postgres가 없거나 기록이 없으면 null
+ */
+export async function getCostSummary(limit = 10) {
+  if (!pool) return null;
+
+  const { rows } = await pool.query(
+    `SELECT COUNT(*)::int AS count,
+            COALESCE(SUM(cost_usd), 0)::float AS total,
+            COALESCE(AVG(cost_usd), 0)::float AS avg
+       FROM (
+         SELECT cost_usd FROM fix_runs
+          WHERE cost_usd IS NOT NULL
+          ORDER BY started_at DESC
+          LIMIT $1
+       ) recent`,
+    [limit],
+  ).catch(() => ({ rows: [] }));
+
+  const row = rows[0];
+  if (!row?.count) return null;
+  return { count: row.count, totalUSD: row.total, avgUSD: row.avg };
 }
 
 /**

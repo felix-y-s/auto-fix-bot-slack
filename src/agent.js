@@ -183,6 +183,8 @@ export async function runFixAgent(payload, onPhase = () => {}) {
   const errorBlock = `<error>\n${JSON.stringify(payload, null, 2)}\n</error>`;
   const changed = { source: new Set(), test: new Set() };
   const toolFailures = [];
+  // 두 번의 query() 호출과 서브에이전트 사용량을 한곳에 누적합니다.
+  const usage = emptyUsage();
 
   // ── 1차: 재현 ───────────────────────────────────────────────────────
   // 소스 수정 도구를 주지 않습니다. 테스트만 쓸 수 있으므로
@@ -193,6 +195,7 @@ export async function runFixAgent(payload, onPhase = () => {}) {
     ...reproduceQuery(payload, errorBlock),
     changed,
     toolFailures,
+    usage,
   });
 
   // ★ 유일한 코드 검사입니다.
@@ -207,6 +210,7 @@ export async function runFixAgent(payload, onPhase = () => {}) {
       detail: reproText.slice(-2000),
       changed,
       toolFailures,
+      usage,
     });
   }
 
@@ -220,6 +224,7 @@ export async function runFixAgent(payload, onPhase = () => {}) {
       detail: `변경된 파일: ${[...changed.source].join(', ')}`,
       changed,
       toolFailures,
+      usage,
     });
   }
 
@@ -234,6 +239,7 @@ export async function runFixAgent(payload, onPhase = () => {}) {
     ...fixQuery(errorBlock, reproTests, branch, canCreatePr),
     changed: changedInFix,
     toolFailures,
+    usage,
     onPhase,
   });
 
@@ -250,6 +256,7 @@ export async function runFixAgent(payload, onPhase = () => {}) {
       detail: `변경된 테스트: ${tampered.join(', ')}`,
       changed: changedInFix,
       toolFailures,
+      usage,
     });
   }
 
@@ -261,6 +268,7 @@ export async function runFixAgent(payload, onPhase = () => {}) {
       detail: fixText.slice(-2000),
       changed: changedInFix,
       toolFailures,
+      usage,
     });
   }
 
@@ -281,6 +289,7 @@ export async function runFixAgent(payload, onPhase = () => {}) {
       ? undefined
       : describePrFailure(toolFailures, canCreatePr, fixText),
     toolFailures,
+    usage,
     summary: fixText.slice(-1500),
   };
 }
@@ -310,6 +319,7 @@ function isCommitted(branch) {
 
 /**
  * query()를 실행하고 응답 텍스트를 모읍니다.
+ * 토큰 사용량은 usage에 누적됩니다(두 번의 호출을 합산하기 위함).
  * @param {object} options 실행 옵션
  * @returns {Promise<string>} 에이전트 응답 전문
  */
@@ -319,6 +329,7 @@ async function runQuery({
   maxTurns,
   changed,
   toolFailures,
+  usage,
   onPhase,
 }) {
   const stream = query({
@@ -369,8 +380,38 @@ async function runQuery({
         if (block.type === 'text') text += block.text + '\n';
       }
     }
+    // 마지막에 오는 result 메시지에만 최종 사용량이 실립니다.
+    if (msg.type === 'result') addUsage(usage, msg);
   }
   return text;
+}
+
+/**
+ * 빈 사용량 집계를 만듭니다.
+ * @returns {object} 0으로 초기화된 집계
+ */
+function emptyUsage() {
+  return { costUSD: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+}
+
+/**
+ * result 메시지의 modelUsage를 집계에 더합니다.
+ *
+ * usage가 아니라 modelUsage를 쓰는 이유: usage는 메인 루프만 세고
+ * 서브에이전트(reviewer/investigator) 호출이 빠집니다. modelUsage는
+ * 모델별로 전부 포함하므로 실제 청구에 가깝습니다.
+ *
+ * @param {object} total 누적할 집계 (제자리 수정)
+ * @param {object} result SDK의 result 메시지
+ */
+function addUsage(total, result) {
+  for (const model of Object.values(result?.modelUsage ?? {})) {
+    total.costUSD += model.costUSD ?? 0;
+    total.input += model.inputTokens ?? 0;
+    total.output += model.outputTokens ?? 0;
+    total.cacheRead += model.cacheReadInputTokens ?? 0;
+    total.cacheWrite += model.cacheCreationInputTokens ?? 0;
+  }
 }
 
 /**
@@ -411,7 +452,7 @@ function reportPhase(input, onPhase) {
  * @param {object} params 결과 재료
  * @returns {object} 처리 결과
  */
-function handOverToHuman({ branch, reason, detail, changed, toolFailures }) {
+function handOverToHuman({ branch, reason, detail, changed, toolFailures, usage }) {
   return {
     branch,
     needsHuman: true,
@@ -421,6 +462,7 @@ function handOverToHuman({ branch, reason, detail, changed, toolFailures }) {
     prUrl: undefined,
     prSkipReason: '사람 확인이 필요해 PR을 만들지 않았습니다.',
     toolFailures,
+    usage,
     summary: detail.slice(-1500),
   };
 }
