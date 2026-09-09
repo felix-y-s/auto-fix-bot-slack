@@ -17,7 +17,7 @@ demo-auto-fix-slack/
 │   ├── agent.js           에러 분석·재현·수정·검수·PR (Claude Agent SDK)
 │   ├── agent-docker.js    같은 에이전트를 격리된 컨테이너에서 실행 (12번)
 │   ├── store.js           중복 실행 방지(redis) + 처리 이력(postgres) (13번)
-│   ├── fingerprint.js     같은 에러를 같은 값으로 식별 (13-5)
+│   ├── fingerprint.js     같은 에러를 같은 값으로 식별 (13-6)
 │   └── error-context.js   에러 시점 데이터 마스킹 후 전달 (15번)
 ├── scripts/
 │   ├── init-sample-repo.js       sample-repo를 git 저장소로 초기화 + npm install
@@ -487,7 +487,46 @@ PR도 만들어지지 않기 때문입니다.
 FORCE_RETRY=1 npm run orchestrator
 ```
 
-### 13-5. fingerprint를 어떻게 만드는가
+### 13-5. 비용은 얼마나 드는가
+
+실행이 끝나면 그때 쓴 토큰과 비용이 Slack에 함께 붙습니다.
+
+```
+✅ 처리 완료 — 브랜치 `fix/e552b9af140c-u783ey`
+✅ 테스트: 통과
+PR: https://github.com/felix-y-s/autofix-demo/pull/20
+
+💰 이번 실행: $0.44 · 토큰 674K
+   입력 3K / 출력 9K · 캐시 재사용 597K / 신규 64K
+   최근 10건 누적: $4.21 · 평균 $0.42
+```
+
+마지막 줄은 이전 실행 기록이 있을 때만 붙습니다(postgres 필요).
+
+**구독 요금제의 잔여 한도는 SDK로 알 수 없습니다.** `claude setup-token`으로
+발급한 토큰에는 프로필 조회 스코프가 없어 `rate_limits_available: false`가
+돌아옵니다. 대신 평균 비용을 알면 남은 예산으로 몇 번 더 돌릴 수 있는지
+직접 계산할 수 있습니다.
+
+**캐시 재사용과 신규를 나눠 보여주는 이유**는 가격이 10배 이상 다르기
+때문입니다. 재사용은 입력의 0.1배로 오히려 비용을 아끼고, 신규 생성은
+1.25배가 붙습니다. 신규가 재사용보다 많으면 경고가 함께 표시됩니다.
+
+```
+⚠️ 캐시 재사용률이 낮습니다 — 비용이 커질 수 있습니다
+```
+
+`fix_runs` 테이블에도 `cost_usd`, `input_tokens`, `output_tokens`,
+`cache_read_tokens`, `cache_write_tokens`로 남습니다.
+
+> 에이전트는 대상 레포의 `CLAUDE.md`만 읽고 실행하는 사람의 개인 설정
+> (`~/.claude`)은 싣지 않습니다(`settingSources: ['project']`).
+> 개인 설정이 크면 그만큼이 매 호출의 프롬프트에 실려 비용이 됩니다 —
+> 같은 시나리오에서 $1.39 → $0.44로 차이가 났습니다. 실행하는 사람마다
+> 결과가 달라지는 문제도 함께 막습니다.
+
+
+### 13-6. fingerprint를 어떻게 만드는가
 
 중복 방지와 재발 감지는 모두 `fingerprint`를 기준으로 동작합니다. 따라서
 **같은 원인의 에러는 항상 같은 값**이 나와야 합니다. 실행 시각이나 요청 ID를
@@ -791,6 +830,9 @@ Slack에 `🔎 3/4 수정 검수`가 찍히면 `reviewer`가 실제로 호출된
 - **개인정보 마스킹**: 에러 컨텍스트의 이름·이메일·토큰은 가린 뒤 전송 (15-2)
 - **도구 허용 목록**: `permissionMode: 'dontAsk'` + `allowedTools`로 필요한 도구만 허용
 - **턴 수 제한**: `maxTurns`로 폭주 방지 (재현 25, 수정 40)
+- **설정 격리**: `settingSources: ['project']` — 실행하는 사람의 개인 설정을 싣지 않아,
+  같은 에러가 사람마다 다른 결과로 이어지지 않음 (13-5)
+- **결과를 로그에도 남김**: Slack에만 보내면 나중에 원인을 추적할 수 없음
 
 ## 운영으로 확장할 때 바꿔야 할 부분
 

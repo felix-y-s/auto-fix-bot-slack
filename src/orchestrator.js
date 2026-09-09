@@ -100,7 +100,7 @@ function shortenTokens(n) {
 /**
  * 이번 실행의 사용량과 최근 누적을 Slack용 문자열로 만듭니다.
  *
- * 구독 요금제의 잔여 한도는 SDK로 알 수 없으므로(README 13-6),
+ * 구독 요금제의 잔여 한도는 SDK로 알 수 없으므로(README 13-5),
  * 평균 비용을 보여줘 다음 실행 여력을 직접 가늠하도록 합니다.
  *
  * @param {object} usage 이번 실행 사용량 (agent.js가 채움)

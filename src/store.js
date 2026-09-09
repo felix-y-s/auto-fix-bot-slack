@@ -182,7 +182,7 @@ export async function findPreviousRuns(fingerprint) {
 /**
  * 최근 실행들의 비용 합계와 평균을 구합니다.
  *
- * 구독 요금제의 잔여 한도는 SDK로 조회할 수 없습니다(README 13-6).
+ * 구독 요금제의 잔여 한도는 SDK로 조회할 수 없습니다(README 13-5).
  * 대신 평균 비용을 알면 "앞으로 몇 번 더 돌릴 수 있는지"를 직접 가늠할 수 있습니다.
  *
  * @param {number} limit 집계할 최근 실행 수
