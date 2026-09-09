@@ -337,6 +337,15 @@ async function runQuery({
     options: {
       cwd: TARGET_REPO_DIR,
       permissionMode: 'dontAsk',
+      // 대상 레포의 CLAUDE.md만 읽고, 실행하는 사람의 개인 설정
+      // (~/.claude/*.md)은 싣지 않습니다.
+      //
+      // 생략하면 CLI처럼 user/project/local을 모두 불러오는데,
+      // 개인 설정이 크면 그만큼이 매 호출의 프롬프트에 들어갑니다.
+      //
+      // 개인 설정은 이 에이전트의 동작과 무관하고, 실행하는 사람마다
+      // 달라져 결과가 재현되지 않는 문제도 있습니다.
+      settingSources: ['project'],
       allowedTools: [...tools, 'Agent'],
       agents: SUBAGENTS,
       maxTurns,
