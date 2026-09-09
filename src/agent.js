@@ -36,6 +36,9 @@ const SUBAGENTS = {
       '수정 내용을 검수한다. 코드를 고친 뒤 PR을 만들기 전에 부른다.',
     // 부모(2차 호출)가 허용한 것과 같은 패턴이어야 합니다.
     // 더 좁은 패턴(예: Bash(git diff*))을 쓰면 매칭이 어긋나 차단됩니다.
+    // 부모와 같은 모델을 씁니다. 지정하지 않으면 기본 서브에이전트 모델이
+    // 쓰여 실행마다 모델 구성이 달라질 수 있습니다.
+    model: 'inherit',
     tools: ['Read', 'Grep', 'Glob', 'Bash(git *)'],
     prompt: `당신은 코드 리뷰어입니다. **아무것도 수정하지 않습니다.**
 git diff로 변경 내용을 확인하고 아래를 점검하세요.
@@ -58,6 +61,7 @@ VERDICT: reject
     description:
       '코드 버그가 아니라 데이터나 스키마가 문제로 보일 때 부른다. ' +
       '어떤 값이 어떤 규칙을 위반했는지, 그런 데이터를 만든 코드가 있는지 조사한다.',
+    model: 'inherit',
     tools: ['Read', 'Grep', 'Glob'],
     prompt: `당신은 데이터 문제 조사관입니다. **아무것도 수정하지 않습니다.**
 
@@ -339,6 +343,13 @@ async function runQuery({
     options: {
       cwd: TARGET_REPO_DIR,
       permissionMode: 'dontAsk',
+      // 대상 레포의 CLAUDE.md만 읽고, 실행하는 사람의 개인 설정
+      // (~/.claude/*.md)은 싣지 않습니다. 개인 설정이 크면 그만큼이
+      // 매 호출의 프롬프트에 실려 비용이 됩니다 (docs/비용-분석.md).
+      settingSources: ['project'],
+      // 모델을 명시합니다. 서브에이전트도 inherit으로 이 값을 따릅니다.
+      // 지정하지 않으면 설정 출처에 따라 모델 구성이 달라질 수 있습니다.
+      model: 'claude-sonnet-5',
       allowedTools: [...tools, 'Agent'],
       agents: SUBAGENTS,
       maxTurns,
