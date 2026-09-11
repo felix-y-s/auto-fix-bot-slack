@@ -9,6 +9,10 @@ import {
 
 const { App } = pkg;
 
+// ════════════════════════════════════════════════════════════════════
+// 설정
+// ════════════════════════════════════════════════════════════════════
+
 // ── 에이전트 실행 방식 ────────────────────────────────────────────────
 // AGENT_RUNTIME=docker : 격리된 컨테이너에서 실행 (운영 구조)
 // AGENT_RUNTIME=local  : 이 프로세스 안에서 바로 실행 (기본값, 데모 간편 실행)
@@ -36,6 +40,31 @@ const app = new App({
 const ERROR_CHANNEL = process.env.SLACK_ERROR_CHANNEL;
 // 중복 실행 방지와 처리 이력은 src/store.js가 담당합니다.
 // (redis/postgres가 없으면 메모리 기반으로 자동 전환)
+
+// 처리 단계는 reproduce → fix → review → pr 네 개입니다 (agent.js).
+// 앞의 준비 단계(clone/install/testdb/prepare)는 docker 모드에서만 나오고
+// 실행 조건에 따라 개수가 달라지므로 번호를 붙이지 않습니다 (entrypoint.js).
+const PHASE_LABEL = {
+  // 준비 (docker 모드 전용)
+  clone: '📥 레포 받는 중',
+  install: '📦 의존성 설치',
+  testdb: '🗄 테스트 DB 준비',
+  prepare: '📂 레포 준비',
+  // 처리
+  reproduce: '🧪 1/4 재현 테스트 작성',
+  fix: '🛠 2/4 코드 수정',
+  review: '🔎 3/4 수정 검수',
+  pr: '📤 4/4 PR 생성',
+};
+// 'done'은 없습니다. 완료는 최종 결과 메시지(브랜치·테스트·PR·사용량)가
+// 알리므로, 별도 단계 알림을 보내면 "처리 완료"가 두 번 찍힙니다.
+
+// 사용량을 단계별로 보여줄 때 쓰는 이름입니다.
+const STAGE_LABEL = { reproduce: '재현', fix: '수정~PR' };
+
+// ════════════════════════════════════════════════════════════════════
+// 유틸리티
+// ════════════════════════════════════════════════════════════════════
 
 /**
  * Slack 메시지 이벤트에서 에러 페이로드(JSON)를 추출합니다.
@@ -68,27 +97,6 @@ function parseErrorPayload(event) {
 
   return null;
 }
-
-// 처리 단계는 reproduce → fix → review → pr 네 개입니다 (agent.js).
-// 앞의 준비 단계(clone/install/testdb/prepare)는 docker 모드에서만 나오고
-// 실행 조건에 따라 개수가 달라지므로 번호를 붙이지 않습니다 (entrypoint.js).
-const PHASE_LABEL = {
-  // 준비 (docker 모드 전용)
-  clone: '📥 레포 받는 중',
-  install: '📦 의존성 설치',
-  testdb: '🗄 테스트 DB 준비',
-  prepare: '📂 레포 준비',
-  // 처리
-  reproduce: '🧪 1/4 재현 테스트 작성',
-  fix: '🛠 2/4 코드 수정',
-  review: '🔎 3/4 수정 검수',
-  pr: '📤 4/4 PR 생성',
-};
-// 'done'은 없습니다. 완료는 최종 결과 메시지(브랜치·테스트·PR·사용량)가
-// 알리므로, 별도 단계 알림을 보내면 "처리 완료"가 두 번 찍힙니다.
-
-// 사용량을 단계별로 보여줄 때 쓰는 이름입니다.
-const STAGE_LABEL = { reproduce: '재현', fix: '수정~PR' };
 
 /**
  * 큰 토큰 수를 읽기 쉽게 줄입니다. (152300 → "152K")
@@ -154,6 +162,160 @@ async function formatUsage(usage, byStage) {
   return line;
 }
 
+/**
+ * result.needsHuman / codeChanged / committed 상태를 Slack에 보여줄
+ * 사람이 읽기 좋은 줄 배열로 변환합니다.
+ * @param {object} result runAgent()의 반환값
+ * @returns {string[]} notify()에 join('\n')해서 넘길 줄 목록
+ */
+function buildResultLines(result) {
+  // 코드로 고칠 문제가 아니라고 판단한 경우가 가장 먼저입니다.
+  // 데이터 이상이나 스키마 문제는 자동 수정 대상이 아닙니다.
+  if (result.needsHuman) {
+    return [
+      '🙋 사람 확인이 필요합니다 — 코드 수정으로 해결되지 않는 문제로 판단했습니다.',
+      '',
+      result.humanReason ?? '(근거 없음)',
+    ];
+  }
+
+  if (result.codeChanged === false) {
+    return [
+      `ℹ️ 변경 없음 — ${result.prSkipReason}`,
+      '이미 고쳐진 상태이거나, 에러 내용만으로는 수정할 지점을 찾지 못했습니다.',
+    ];
+  }
+
+  return [
+    // 커밋되지 않았다면 수정이 워킹 트리에만 있어 "완료"가 아닙니다.
+    result.committed === false
+      ? `⚠️ 수정했으나 커밋되지 않음 — 브랜치 \`${result.branch}\``
+      : `✅ 처리 완료 — 브랜치 \`${result.branch}\``,
+    result.testsPassed
+      ? '✅ 테스트: 통과'
+      : '⚠️ 테스트: 결과 불확실 — 세션 로그 확인 필요',
+    result.prUrl
+      ? `PR: ${result.prUrl}`
+      : `PR: 생성 안 됨 — ${result.prSkipReason}`,
+  ];
+}
+
+/**
+ * result를 store에 기록할 상태값으로 변환합니다.
+ *
+ * 결과를 status에 그대로 반영합니다. 전부 'succeeded'로 적으면
+ * "사람에게 넘긴 에러"까지 해결된 것으로 기록되어, 다음에 같은 에러가
+ * 왔을 때 재발 건너뛰기에 걸려 조용히 무시됩니다.
+ *
+ * @param {object} result runAgent()의 반환값
+ * @returns {'needs_human'|'incomplete'|'succeeded'}
+ */
+function resolveRunStatus(result) {
+  if (result.needsHuman) return 'needs_human';
+  if (result.committed === false) return 'incomplete';
+  return 'succeeded';
+}
+
+// ════════════════════════════════════════════════════════════════════
+// Slack 이벤트 핸들러
+// ════════════════════════════════════════════════════════════════════
+
+/**
+ * 같은 fingerprint의 이전 처리 이력을 확인해 이번 실행을 계속할지 결정합니다.
+ * - 직전에 성공(succeeded)했고 FORCE_RETRY가 아니면 건너뜁니다.
+ * - 실패/미완료/사람확인 이력이 있으면 참고만 알리고 계속 진행합니다.
+ * @param {object} payload 에러 페이로드 (fingerprint 포함)
+ * @param {(text: string) => Promise<unknown>} notify Slack 알림 함수
+ * @returns {Promise<boolean>} true면 이번 실행을 계속 진행
+ */
+async function shouldProceedWithRun(payload, notify) {
+  // 같은 에러를 이미 성공적으로 고쳤다면 다시 돌리지 않습니다.
+  // 이미 수정된 코드를 재분석하는 것은 시간과 토큰만 쓰고,
+  // 고칠 것이 없어 커밋도 PR도 만들어지지 않기 때문입니다.
+  //
+  // 'succeeded'만 건너뜁니다. needs_human(사람에게 넘김) / incomplete(커밋 안 됨) /
+  // failed는 아직 해결되지 않은 상태이므로 다시 시도해야 합니다.
+  const previous = await findPreviousRuns(payload.fingerprint);
+  const lastRun = previous[0];
+
+  if (lastRun?.status === 'succeeded' && !FORCE_RETRY) {
+    const when = new Date(lastRun.started_at).toLocaleString('ko-KR');
+    console.log(`⏭  이미 처리된 에러라 건너뜁니다: ${payload.fingerprint} (직전 ${when})`);
+    await notify(
+      `↩️ 이미 처리된 에러입니다 (${previous.length + 1}번째 발생)\n` +
+      `직전 처리: ${when} · 브랜치 \`${lastRun.branch ?? '-'}\`` +
+      (lastRun.pr_url ? `\nPR: ${lastRun.pr_url}` : '') +
+      '\n\n같은 에러가 계속 난다면 이전 수정이 근본 원인을 잡지 못했을 수 있습니다. ' +
+      '다시 시도하려면 `FORCE_RETRY=1`로 오케스트레이터를 실행하세요.',
+    ).catch(() => {});
+    return false;
+  }
+
+  // 이전에 실패한 이력이 있으면 참고 정보로만 알립니다 (진행은 계속).
+  if (lastRun) {
+    const when = new Date(lastRun.started_at).toLocaleString('ko-KR');
+    console.log(`↩️  재시도: ${previous.length + 1}번째 발생 (직전 ${when}, ${lastRun.status})`);
+    await notify(
+      `↩️ 이 에러는 전에도 시도한 적이 있습니다 (직전: ${when}, 결과: ${lastRun.status}) — 다시 처리합니다`,
+    ).catch(() => {});
+  }
+
+  return true;
+}
+
+/**
+ * 에이전트를 실행하고 결과 메시지·사용량·처리 이력을 정리합니다.
+ * @param {object} payload 에러 페이로드
+ * @param {string} runId store에 기록된 실행 ID
+ * @param {(text: string) => Promise<unknown>} notify Slack 알림 함수
+ */
+async function runAndReport(payload, runId, notify) {
+  try {
+    const result = await runAgent(payload, (phase, detail) => {
+      const label = PHASE_LABEL[phase] ?? phase;
+      notify(detail ? `${label} — ${detail}` : label).catch((e) =>
+        console.error('Slack 알림 실패:', e.message),
+      );
+    });
+
+    // Slack에는 PR 실패 사유만 요약해 보내므로,
+    // 콘솔에는 모든 도구 실패를 남겨 디버깅을 돕습니다.
+    if (result.toolFailures?.length) {
+      console.log(`⚠️ 도구 실패 ${result.toolFailures.length}건:`);
+      for (const f of result.toolFailures) {
+        console.log(`   - ${f.tool} ${f.command}: ${f.error.slice(0, 200)}`);
+      }
+    }
+
+    // Slack에 보낸 것과 같은 내용을 콘솔에도 남깁니다.
+    // Slack에만 보내면 나중에 로그로 원인을 추적할 수 없습니다
+    // (특히 needsHuman 사유는 여기 말고는 남는 곳이 없습니다).
+    const lines = buildResultLines(result);
+    console.log(lines.join('\n'));
+    await notify(lines.join('\n'));
+
+    // 사용량은 별도 메시지로 보냅니다. 결과 설명이 길어지면(사람 확인이
+    // 필요한 경우가 특히 그렇습니다) 끝에 붙은 비용이 묻히기 때문입니다.
+    // 어느 결과든 보냅니다 — 중간에 멈췄어도 토큰은 이미 썼습니다.
+    const usageLine = await formatUsage(result.usage, result.usageByStage);
+    if (usageLine) {
+      console.log(usageLine);
+      await notify(usageLine).catch(() => {});
+    }
+
+    const status = resolveRunStatus(result);
+    await recordFinish(runId, result, status);
+    console.log(`✅ 완료: ${payload.fingerprint} (${status})`);
+  } catch (err) {
+    // 메시지를 먼저 한 줄로 찍습니다. 스택만 찍으면 긴 출력에 묻혀
+    // 실제 사유(세션 한도, 인증 만료 등)를 놓치기 쉽습니다.
+    console.error(`❌ 처리 실패: ${payload.fingerprint} — ${err.message}`);
+    console.error(err);
+    await notify(`❌ 처리 중 오류 발생: ${err.message} — 사람 확인 필요`);
+    await recordFinish(runId, null, 'failed');
+  }
+}
+
 app.event('message', async ({ event, client }) => {
   // Incoming Webhook으로 온 메시지는 subtype이 'bot_message'로 들어옵니다.
   if (event.channel !== ERROR_CHANNEL) return;
@@ -177,133 +339,36 @@ app.event('message', async ({ event, client }) => {
     return;
   }
 
+  // Slack API에서 ts는 각 메시지를 식별하는 고유 값
   const thread_ts = event.ts;
-  // markdown_text로 보내면 Slack이 마크다운을 해석해 렌더링합니다.
-  // 에이전트 응답에는 ##, **굵게**, - 목록이 섞여 오는데, text 필드로 보내면
-  // 이 기호들이 화면에 그대로 노출됩니다. (text와 함께 쓸 수 없습니다)
   const notify = (markdown_text) =>
-    client.chat.postMessage({ channel: event.channel, thread_ts, markdown_text });
+    client.chat.postMessage({
+      channel: event.channel,
+      thread_ts,
+      markdown_text,
+    });
 
   console.log(`\n▶️  새 에러 처리 시작: ${payload.fingerprint}`);
 
-  // 같은 에러를 이미 성공적으로 고쳤다면 다시 돌리지 않습니다.
-  // 이미 수정된 코드를 재분석하는 것은 시간과 토큰만 쓰고,
-  // 고칠 것이 없어 커밋도 PR도 만들어지지 않기 때문입니다.
-  //
-  // 'succeeded'만 건너뜁니다. needs_human(사람에게 넘김) / incomplete(커밋 안 됨) /
-  // failed는 아직 해결되지 않은 상태이므로 다시 시도해야 합니다.
-  const previous = await findPreviousRuns(payload.fingerprint);
-  const lastRun = previous[0];
-
-  if (lastRun?.status === 'succeeded' && !FORCE_RETRY) {
-    const when = new Date(lastRun.started_at).toLocaleString('ko-KR');
-    console.log(`⏭  이미 처리된 에러라 건너뜁니다: ${payload.fingerprint} (직전 ${when})`);
-    await notify(
-      `↩️ 이미 처리된 에러입니다 (${previous.length + 1}번째 발생)\n` +
-      `직전 처리: ${when} · 브랜치 \`${lastRun.branch ?? '-'}\`` +
-      (lastRun.pr_url ? `\nPR: ${lastRun.pr_url}` : '') +
-      '\n\n같은 에러가 계속 난다면 이전 수정이 근본 원인을 잡지 못했을 수 있습니다. ' +
-      '다시 시도하려면 `FORCE_RETRY=1`로 오케스트레이터를 실행하세요.',
-    ).catch(() => {});
-    await releaseLock(payload.fingerprint);
-    return;
-  }
-
-  // 이전에 실패한 이력이 있으면 참고 정보로만 알립니다 (진행은 계속).
-  if (lastRun) {
-    const when = new Date(lastRun.started_at).toLocaleString('ko-KR');
-    console.log(`↩️  재시도: ${previous.length + 1}번째 발생 (직전 ${when}, ${lastRun.status})`);
-    await notify(
-      `↩️ 이 에러는 전에도 시도한 적이 있습니다 (직전: ${when}, 결과: ${lastRun.status}) — 다시 처리합니다`,
-    ).catch(() => {});
-  }
-
-  const runId = await recordStart(payload, {
-    slackChannel: event.channel,
-    slackTs: thread_ts,
-    runtime: USE_DOCKER ? 'docker' : 'local',
-  });
-
   try {
-    const result = await runAgent(payload, (phase, detail) => {
-      const label = PHASE_LABEL[phase] ?? phase;
-      notify(detail ? `${label} — ${detail}` : label).catch((e) =>
-        console.error('Slack 알림 실패:', e.message),
-      );
+    if (!(await shouldProceedWithRun(payload, notify))) return;
+
+    const runId = await recordStart(payload, {
+      slackChannel: event.channel,
+      slackTs: thread_ts,
+      runtime: USE_DOCKER ? 'docker' : 'local',
     });
 
-    // 코드로 고칠 문제가 아니라고 판단한 경우가 가장 먼저입니다.
-    // 데이터 이상이나 스키마 문제는 자동 수정 대상이 아닙니다.
-    const lines = result.needsHuman
-      ? [
-          '🙋 사람 확인이 필요합니다 — 코드 수정으로 해결되지 않는 문제로 판단했습니다.',
-          '',
-          result.humanReason ?? '(근거 없음)',
-        ]
-      : result.codeChanged === false
-        ? [
-            `ℹ️ 변경 없음 — ${result.prSkipReason}`,
-            '이미 고쳐진 상태이거나, 에러 내용만으로는 수정할 지점을 찾지 못했습니다.',
-          ]
-        : [
-            // 커밋되지 않았다면 수정이 워킹 트리에만 있어 "완료"가 아닙니다.
-            result.committed === false
-              ? `⚠️ 수정했으나 커밋되지 않음 — 브랜치 \`${result.branch}\``
-              : `✅ 처리 완료 — 브랜치 \`${result.branch}\``,
-            result.testsPassed
-              ? '✅ 테스트: 통과'
-              : '⚠️ 테스트: 결과 불확실 — 세션 로그 확인 필요',
-            result.prUrl
-              ? `PR: ${result.prUrl}`
-              : `PR: 생성 안 됨 — ${result.prSkipReason}`,
-          ];
-
-    // Slack에는 PR 실패 사유만 요약해 보내므로,
-    // 콘솔에는 모든 도구 실패를 남겨 디버깅을 돕습니다.
-    if (result.toolFailures?.length) {
-      console.log(`⚠️ 도구 실패 ${result.toolFailures.length}건:`);
-      for (const f of result.toolFailures) {
-        console.log(`   - ${f.tool} ${f.command}: ${f.error.slice(0, 200)}`);
-      }
-    }
-    // Slack에 보낸 것과 같은 내용을 콘솔에도 남깁니다.
-    // Slack에만 보내면 나중에 로그로 원인을 추적할 수 없습니다
-    // (특히 needsHuman 사유는 여기 말고는 남는 곳이 없습니다).
-    console.log(lines.join('\n'));
-    await notify(lines.join('\n'));
-
-    // 사용량은 별도 메시지로 보냅니다. 결과 설명이 길어지면(사람 확인이
-    // 필요한 경우가 특히 그렇습니다) 끝에 붙은 비용이 묻히기 때문입니다.
-    // 어느 결과든 보냅니다 — 중간에 멈췄어도 토큰은 이미 썼습니다.
-    const usageLine = await formatUsage(result.usage, result.usageByStage);
-    if (usageLine) {
-      console.log(usageLine);
-      await notify(usageLine).catch(() => {});
-    }
-
-    // 결과를 status에 그대로 반영합니다. 전부 'succeeded'로 적으면
-    // "사람에게 넘긴 에러"까지 해결된 것으로 기록되어, 다음에 같은 에러가
-    // 왔을 때 재발 건너뛰기에 걸려 조용히 무시됩니다.
-    const status = result.needsHuman
-      ? 'needs_human'
-      : result.committed === false
-        ? 'incomplete'
-        : 'succeeded';
-
-    await recordFinish(runId, result, status);
-    console.log(`✅ 완료: ${payload.fingerprint} (${status})`);
-  } catch (err) {
-    // 메시지를 먼저 한 줄로 찍습니다. 스택만 찍으면 긴 출력에 묻혀
-    // 실제 사유(세션 한도, 인증 만료 등)를 놓치기 쉽습니다.
-    console.error(`❌ 처리 실패: ${payload.fingerprint} — ${err.message}`);
-    console.error(err);
-    await notify(`❌ 처리 중 오류 발생: ${err.message} — 사람 확인 필요`);
-    await recordFinish(runId, null, 'failed');
+    await runAndReport(payload, runId, notify);
   } finally {
     // 실패했더라도 락은 반드시 풀어야 재시도가 가능합니다.
     await releaseLock(payload.fingerprint);
   }
 });
+
+// ════════════════════════════════════════════════════════════════════
+// 부트스트랩
+// ════════════════════════════════════════════════════════════════════
 
 // 저장소를 먼저 연결한 뒤 Slack 연결을 시작합니다.
 const store = await initStore();

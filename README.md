@@ -249,7 +249,6 @@ Claude 인증만 맞으면 되므로, Slack 앱 설정 전에 이걸로 먼저 �
 PR이 안 만들어지면 **Slack 메시지에 실패한 명령과 에러 원문이 함께 표시됩니다.**
 자주 나오는 경우는 해결 방법까지 한 줄로 덧붙습니다.
 
-```
 PR: 생성 안 됨 — `gh pr create --draft --title ...` 실패
 ```pull request create failed: GraphQL: Resource not accessible by
 personal access token (createPullRequest)```

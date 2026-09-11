@@ -13,3 +13,5 @@ sample-repo/
 
 # macOS
 .DS_Store
+
+temp/
