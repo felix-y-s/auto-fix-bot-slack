@@ -1,0 +1,1036 @@
+<!DOCTYPE html>
+<html lang="ko" class="theme-dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AutoFix 봇 아키텍처</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script>Chart.defaults.animation = false;</script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { interpolate-size: allow-keywords; }
+
+    /* ===== THEMES ===== */
+    html.theme-dark {
+      --bg: #0A0A0A; --surface: #141414; --surface-hover: #1C1C1C;
+      --border: rgba(255,255,255,0.08);
+      --text: #EDEDED; --text-secondary: #9a9a9a;
+      --accent: #3b82f6; --accent-secondary: #8b5cf6;
+      --positive: #10b981; --negative: #f43f5e; --warning: #f59e0b;
+      --node-ext: #1f2937; --node-backend: #172036; --node-db: #10261f; --node-cloud: #241a36;
+      --grid-dot: rgba(255,255,255,0.035);
+      --loc-host: #2dd4bf; --loc-host-bg: #0f2a27;
+      --loc-container: #fb923c; --loc-container-bg: #2d1a0c;
+      --loc-compose: #94a3b8; --loc-compose-bg: #1a1f27;
+      --loc-ext: #a3a3a3; --loc-ext-bg: #1c1c1c;
+    }
+    html.theme-light {
+      --bg: #FAFAF9; --surface: #FFFFFF; --surface-hover: #F5F5F4;
+      --border: rgba(0,0,0,0.09);
+      --text: #0f172a; --text-secondary: #64748b;
+      --accent: #2563eb; --accent-secondary: #7c3aed;
+      --positive: #059669; --negative: #e11d48; --warning: #d97706;
+      --node-ext: #f1f5f9; --node-backend: #eaf1ff; --node-db: #e8f7f0; --node-cloud: #f2ecff;
+      --grid-dot: rgba(0,0,0,0.05);
+      --loc-host: #0f766e; --loc-host-bg: #ccfbf1;
+      --loc-container: #c2410c; --loc-container-bg: #ffedd5;
+      --loc-compose: #475569; --loc-compose-bg: #e2e8f0;
+      --loc-ext: #525252; --loc-ext-bg: #f5f5f5;
+    }
+
+    body {
+      font-family: 'Noto Sans KR', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+      background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+      background-size: 22px 22px;
+      line-height: 1.6; -webkit-font-smoothing: antialiased;
+      letter-spacing: -0.01em; font-size: 1rem;
+      transition: background 0.3s, color 0.3s;
+      scrollbar-gutter: stable;
+    }
+    h1,h2,h3,h4 { color: var(--text); letter-spacing: -0.03em; line-height: 1.2; text-wrap: balance; }
+    h1 { font-weight: 800; font-size: 3rem; }
+    h2 { font-weight: 700; font-size: 2.25rem; }
+    h3 { font-weight: 600; font-size: 1.5rem; }
+    body, p, li, td, th, span, label { font-weight: 400; }
+    p,li,td,th,span,label { color: var(--text); }
+    .text-secondary { color: var(--text-secondary); }
+    code, .mono { font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 0.88em; }
+    code { background: var(--surface-hover); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 24px; transition: box-shadow 0.2s ease, transform 0.2s ease; }
+    .card:hover { box-shadow: 0 0 0 1px var(--border), 0 8px 16px rgba(0,0,0,0.10); transform: translateY(-1px); }
+
+    @keyframes fadeInUp { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes dash { to { stroke-dashoffset: -24; } }
+    .animate { animation: fadeInUp 0.6s ease-out both; }
+    .animate.delay-1 { animation-delay: 0.1s; } .animate.delay-2 { animation-delay: 0.2s; }
+    .animate.delay-3 { animation-delay: 0.3s; } .animate.delay-4 { animation-delay: 0.4s; }
+    .animate.delay-5 { animation-delay: 0.5s; } .animate.delay-6 { animation-delay: 0.6s; }
+    .reveal { opacity: 0; transform: translateY(24px); transition: opacity 0.6s ease, transform 0.6s ease; }
+    .reveal.visible { opacity: 1; transform: translateY(0); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+      .reveal { opacity: 1; transform: none; }
+    }
+
+    @media print {
+      body { background: white !important; color: black !important; }
+      .viz-menu, .mode-bar, .find-filters { display: none !important; }
+      .reveal { opacity: 1 !important; transform: none !important; }
+      .card { break-inside: avoid; border: 1px solid #ddd; box-shadow: none; }
+      details { display: block; } details > * { display: block !important; }
+      * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    }
+    @page { margin: 0.6in; @bottom-center { content: "Page " counter(page); font-size: 9pt; color: #666; } }
+
+    /* ===== MENU ===== */
+    .viz-menu { position: fixed; top: 16px; right: 16px; z-index: 9999; }
+    .viz-menu-toggle { width: 44px; height: 44px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(12px); transition: all 0.2s; }
+    .viz-menu-toggle:hover { background: var(--surface-hover); }
+    .viz-menu-dropdown { position: absolute; top: 52px; right: 0; min-width: 200px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 8px; opacity: 0; visibility: hidden; transform: translateY(-8px); transition: all 0.2s; backdrop-filter: blur(16px); }
+    .viz-menu-dropdown.open { opacity: 1; visibility: visible; transform: translateY(0); }
+    .viz-menu-dropdown button { width: 100%; padding: 10px 14px; border: none; border-radius: 8px; background: transparent; color: var(--text); font-size: 14px; font-family: inherit; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 10px; transition: background 0.15s; }
+    .viz-menu-dropdown button:hover { background: var(--surface-hover); }
+    .skip-to-content { position: absolute; top: -40px; left: 6px; background: var(--accent); color: white; padding: 8px 12px; text-decoration: none; border-radius: 4px; opacity: 0; pointer-events: none; transition: all 0.2s; z-index: 10000; }
+    .skip-to-content:focus { top: 6px; opacity: 1; pointer-events: auto; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    details { overflow: hidden; }
+    details summary { cursor: pointer; list-style: none; }
+    details summary::-webkit-details-marker { display: none; }
+    ::details-content { transition: block-size 0.3s ease, opacity 0.3s ease; block-size: 0; opacity: 0; overflow: hidden; }
+    details[open]::details-content { block-size: auto; opacity: 1; }
+
+    /* ===== LAYOUT ===== */
+    .container { max-width: 1240px; margin: 0 auto; padding: 64px 32px; }
+    section { margin-bottom: 72px; }
+    .eyebrow { font-family: 'Inter', sans-serif; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); margin-bottom: 12px; }
+    .lead { font-size: 1.15rem; color: var(--text-secondary); max-width: 760px; margin-top: 16px; }
+    .section-head { margin-bottom: 28px; }
+    .section-head p { color: var(--text-secondary); margin-top: 10px; max-width: 760px; }
+
+    /* hero */
+    .hero { padding-top: 24px; }
+    .hero h1 span.accent { color: var(--accent); }
+    .verdict { margin-top: 28px; padding: 20px 24px; border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 8px 8px 0; max-width: 900px; }
+    .verdict strong { color: var(--text); font-weight: 700; }
+    .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; margin-top: 36px; }
+    .kpi .num { font-family: 'Inter', sans-serif; font-size: 2.4rem; font-weight: 800; line-height: 1.1; color: var(--text); }
+    .kpi .num.hl { color: var(--accent); }
+    .kpi .num.bad { color: var(--negative); }
+    .kpi .lbl { font-size: 0.9rem; color: var(--text-secondary); margin-top: 6px; }
+
+    /* map */
+    .map-wrap { display: block; }
+    .map-card { padding: 16px 12px; }
+    .mode-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+    .chip { font-family: inherit; font-size: 0.92rem; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-hover); color: var(--text); cursor: pointer; transition: all 0.15s; }
+    .chip:hover { border-color: var(--accent); }
+    .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .mode-hint { font-size: 0.88rem; color: var(--text-secondary); margin-left: 6px; }
+    .svg-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    #archSvg { width: 100%; min-width: 900px; height: auto; display: block; }
+    .node { cursor: pointer; }
+    .node rect.box { stroke: var(--border); stroke-width: 1.2; transition: stroke 0.15s, opacity 0.25s; }
+    .node.t-external rect.box { fill: var(--node-ext); }
+    .node.t-backend rect.box { fill: var(--node-backend); }
+    .node.t-database rect.box { fill: var(--node-db); }
+    .node.t-cloud rect.box { fill: var(--node-cloud); }
+    .node rect.stripe { opacity: 0.9; }
+    .node .n-title { font-size: 17px; font-weight: 700; fill: var(--text); font-family: 'Inter','Noto Sans KR',sans-serif; }
+    .node .n-sub { font-size: 12.5px; fill: var(--text-secondary); font-family: 'Noto Sans KR',sans-serif; }
+    .node:hover rect.box, .node.selected rect.box { stroke: var(--accent); stroke-width: 2; }
+    .node.dim { opacity: 0.18; }
+    .edge path { fill: none; stroke: var(--text-secondary); stroke-width: 1.6; opacity: 0.7; transition: opacity 0.2s, stroke 0.2s; }
+    .edge.dashed path { stroke-dasharray: 5 5; }
+    .edge.main path { stroke-width: 2.2; }
+    .edge text { font-size: 13.5px; fill: var(--text-secondary); font-family: 'Noto Sans KR',sans-serif; }
+    .edge rect.lbl-bg { fill: var(--bg); opacity: 0.92; }
+    .edge.hi path { stroke: var(--accent); opacity: 1; stroke-dasharray: 6 6; animation: dash 0.8s linear infinite; }
+    .edge.hi text { fill: var(--accent); font-weight: 600; }
+    .edge.dim { opacity: 0.1; }
+    /* 실행 위치 표식 */
+    .loc rect { stroke-width: 1.2; }
+    .loc text { font-size: 11px; font-weight: 700; font-family: 'Noto Sans KR', sans-serif; }
+    .loc-host rect { fill: var(--loc-host-bg); stroke: var(--loc-host); } .loc-host text { fill: var(--loc-host); }
+    .loc-container rect { fill: var(--loc-container-bg); stroke: var(--loc-container); } .loc-container text { fill: var(--loc-container); }
+    .loc-compose rect { fill: var(--loc-compose-bg); stroke: var(--loc-compose); stroke-dasharray: 3 2; } .loc-compose text { fill: var(--loc-compose); }
+    .loc-ext rect { fill: var(--loc-ext-bg); stroke: var(--loc-ext); } .loc-ext text { fill: var(--loc-ext); }
+    .loc-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 10px; font-size: 0.85rem; color: var(--text-secondary); }
+    .loc-legend .item { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+    .loc-pill { display: inline-block; font-size: 0.78rem; font-weight: 700; padding: 1px 9px; border-radius: 999px; border: 1px solid; }
+    .loc-pill.host { color: var(--loc-host); background: var(--loc-host-bg); border-color: var(--loc-host); }
+    .loc-pill.container { color: var(--loc-container); background: var(--loc-container-bg); border-color: var(--loc-container); }
+    .loc-pill.compose { color: var(--loc-compose); background: var(--loc-compose-bg); border-color: var(--loc-compose); border-style: dashed; }
+    .loc-pill.ext { color: var(--loc-ext); background: var(--loc-ext-bg); border-color: var(--loc-ext); }
+    .detail .where { padding: 10px 12px; border-radius: 8px; background: var(--surface-hover); border: 1px solid var(--border); font-size: 0.92rem; margin-bottom: 16px; }
+    .detail .where div { margin-top: 4px; }
+    .badge rect { fill: var(--accent); }
+    .badge.alt rect { fill: var(--accent-secondary); }
+    .badge text { fill: #fff; font-size: 12.5px; font-weight: 700; font-family: 'Inter', sans-serif; }
+    .badge.off { display: none; }
+    .edge.hi .badge rect { fill: var(--warning); }
+    .boundary { fill: none; stroke: var(--text-secondary); stroke-dasharray: 3 4; opacity: 0.5; }
+    .boundary-lbl { font-size: 11px; fill: var(--text-secondary); }
+    .docker-zone { fill: var(--loc-container-bg); fill-opacity: 0.35; stroke: var(--loc-container); stroke-width: 1.4; stroke-dasharray: 6 4; transition: opacity 0.2s; }
+    .docker-zone-lbl { font-size: 12px; font-weight: 700; fill: var(--loc-container); transition: opacity 0.2s; }
+    .docker-zone.off, .docker-zone-lbl.off { opacity: 0; }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 0.85rem; color: var(--text-secondary); }
+    .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--border); }
+
+    /* 상세 패널: 노드를 선택하면 오른쪽에서 열리는 서랍 */
+    .detail { position: fixed; top: 76px; right: 16px; width: 360px; max-height: calc(100vh - 92px); overflow-y: auto; z-index: 9000;
+      box-shadow: 0 16px 48px rgba(0,0,0,0.28); transform: translateX(calc(100% + 32px)); visibility: hidden;
+      transition: transform 0.25s ease, visibility 0.25s; }
+    .detail.open { transform: none; visibility: visible; }
+    .detail:hover { transform: none; }
+    .detail-close { position: absolute; top: 14px; right: 14px; width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-hover); color: var(--text); cursor: pointer; font-size: 18px; line-height: 1; }
+    .detail-close:hover { border-color: var(--accent); }
+    .detail .tag { display: inline-block; font-size: 0.78rem; padding: 3px 10px; border-radius: 999px; background: var(--surface-hover); border: 1px solid var(--border); color: var(--text-secondary); margin-bottom: 10px; }
+    .detail h3 { margin-bottom: 6px; word-break: break-all; }
+    .detail .role { color: var(--text-secondary); margin-bottom: 16px; }
+    .detail ul { padding-left: 18px; margin-bottom: 16px; }
+    .detail li { margin-bottom: 8px; font-size: 0.95rem; }
+    .detail .srcs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .detail .src { font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 0.8rem; padding: 3px 8px; border-radius: 6px; background: var(--surface-hover); border: 1px solid var(--border); color: var(--text-secondary); }
+    .detail .placeholder { color: var(--text-secondary); }
+    .detail .conn-list { font-size: 0.9rem; }
+    .detail .conn-list div { padding: 4px 0; border-bottom: 1px dashed var(--border); color: var(--text-secondary); }
+    .detail .conn-list b { color: var(--text); font-weight: 600; }
+
+    /* flow */
+    .flow { display: grid; gap: 10px; counter-reset: step; }
+    .flow details { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; transition: border-color 0.2s; }
+    .flow details[open] { border-color: var(--accent); }
+    .flow summary { padding: 16px 20px; display: flex; gap: 14px; align-items: center; }
+    .flow summary::before { counter-increment: step; content: counter(step); font-family: 'Inter',sans-serif; font-weight: 700; font-size: 0.9rem; width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--surface-hover); border: 1px solid var(--border); color: var(--text); }
+    .flow details[open] summary::before { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .flow .s-title { font-weight: 600; flex: 1; }
+    .flow .s-where { font-size: 0.82rem; color: var(--text-secondary); font-family: 'SF Mono', ui-monospace, Menlo, monospace; }
+    .flow .s-body { padding: 0 20px 18px 64px; color: var(--text-secondary); }
+    .flow .s-body p { color: var(--text-secondary); margin-bottom: 10px; }
+    .flow .phase-tag { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-secondary); }
+    .flow .phase-tag.agent { color: var(--accent-secondary); border-color: var(--accent-secondary); }
+    .flow .phase-tag.gate { color: var(--warning); border-color: var(--warning); }
+    .btn-link { font-family: inherit; font-size: 0.88rem; border: 1px solid var(--accent); color: var(--accent); background: transparent; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+    .btn-link:hover { background: var(--accent); color: #fff; }
+
+    /* gates */
+    .grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .gate { border-top: 3px solid var(--warning); }
+    .gate .g-when { font-size: 0.8rem; color: var(--warning); font-weight: 600; margin-bottom: 6px; }
+    .gate h4 { font-size: 1.1rem; margin-bottom: 8px; }
+    .gate p { color: var(--text-secondary); font-size: 0.95rem; }
+    .gate .src { margin-top: 12px; font-size: 0.8rem; color: var(--text-secondary); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+    th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-weight: 600; color: var(--text-secondary); font-size: 0.85rem; }
+    tbody tr { transition: background 0.15s; }
+    tbody tr:hover { background: var(--surface-hover); }
+    .table-scroll { overflow-x: auto; }
+    .status { font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 0.82rem; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); white-space: nowrap; }
+    .st-ok { color: var(--positive); border-color: var(--positive); }
+    .st-warn { color: var(--warning); border-color: var(--warning); }
+    .st-bad { color: var(--negative); border-color: var(--negative); }
+
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .chart-container { position: relative; height: 380px; padding: 28px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); container-type: inline-size; }
+
+    /* findings */
+    .find-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+    .findings { display: grid; gap: 14px; }
+    .finding { display: grid; grid-template-columns: 96px 1fr; gap: 18px; align-items: start; }
+    .finding .sev { font-size: 0.8rem; font-weight: 700; text-align: center; padding: 6px 0; border-radius: 6px; border: 1px solid; }
+    .sev.risk { color: var(--negative); border-color: var(--negative); }
+    .sev.warn { color: var(--warning); border-color: var(--warning); }
+    .sev.good { color: var(--positive); border-color: var(--positive); }
+    .finding h4 { font-size: 1.1rem; margin-bottom: 6px; }
+    .finding p { color: var(--text-secondary); font-size: 0.95rem; margin-bottom: 6px; }
+    .finding .fix { color: var(--text); font-size: 0.93rem; }
+    .finding .fix b { color: var(--positive); font-weight: 600; }
+    .finding .src { font-size: 0.8rem; color: var(--text-secondary); margin-top: 6px; }
+    .finding.hidden { display: none; }
+
+    footer { color: var(--text-secondary); font-size: 0.88rem; border-top: 1px solid var(--border); padding-top: 24px; }
+
+    @media (max-width: 1024px) {
+      .kpis { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (max-width: 768px) {
+      .container { padding: 40px 16px; }
+      h1 { font-size: 2.5rem; } h2 { font-size: 2rem; }
+      .kpis { grid-template-columns: repeat(2, 1fr); }
+      .two-col { grid-template-columns: 1fr; }
+      .finding { grid-template-columns: 1fr; gap: 8px; }
+      .finding .sev { width: 80px; }
+      .flow .s-body { padding-left: 20px; }
+      .detail { left: 16px; width: auto; top: auto; bottom: 16px; max-height: 60vh; transform: translateY(calc(100% + 32px)); }
+      .detail.open { transform: none; }
+    }
+    @media (max-width: 375px) {
+      body { overflow-x: hidden; }
+      .card { padding: 16px; }
+      .kpi .num { font-size: 2rem; }
+      h1 { font-size: 2.5rem; }
+    }
+    @container (max-width: 400px) { .chart-title { font-size: 1rem; } }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-to-content">본문으로 건너뛰기</a>
+
+  <div class="viz-menu">
+    <button class="viz-menu-toggle" onclick="toggleMenu()" aria-label="메뉴">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <line x1="3" y1="5" x2="17" y2="5"/><line x1="3" y1="10" x2="17" y2="10"/><line x1="3" y1="15" x2="17" y2="15"/>
+      </svg>
+    </button>
+    <div class="viz-menu-dropdown" id="vizMenuDropdown">
+      <button onclick="cycleTheme()"><span id="themeIcon">🌙</span><span id="themeLabel">Dark</span></button>
+      <button onclick="downloadImage()"><span>📥</span><span>Download PNG</span></button>
+      <button onclick="window.print()"><span>🖨️</span><span>Print / PDF</span></button>
+    </div>
+  </div>
+
+  <main id="main-content" role="main" class="container">
+
+    <!-- HERO -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="eyebrow animate">Architecture Analysis · commit 54b3cc9</div>
+      <h1 id="hero-title" class="animate delay-1">Slack 에러 자동 수정 봇<br><span class="accent">아키텍처 분석</span></h1>
+      <p class="lead animate delay-2">운영 에러가 Slack에 올라오면 Claude Agent SDK가 재현 테스트를 쓰고, 코드를 고치고, 검수를 받은 뒤 draft PR을 만듭니다. 이 페이지는 그 구조를 소스 코드 기준으로 정리합니다.</p>
+      <div class="verdict animate delay-3">
+        <strong>결론:</strong> 오케스트레이터(상태·알림)와 에이전트(코드 수정)를 분리한 구조가 깔끔합니다. 검증 순서를 모델이 아니라 코드가 강제하는 점이 핵심 강점입니다.
+        다만 <strong>docker 모드의 시간 초과 처리</strong>와 <strong>토큰 전달 방식</strong>에 운영 전에 고칠 위험이 2건 있습니다.
+      </div>
+      <div class="kpis">
+        <div class="card kpi animate delay-2"><div class="num" data-count="7">7</div><div class="lbl">핵심 소스 파일</div></div>
+        <div class="card kpi animate delay-3"><div class="num" data-count="1779">1,779</div><div class="lbl">핵심 코드 줄 수</div></div>
+        <div class="card kpi animate delay-4"><div class="num">2</div><div class="lbl">실행 모드 (local · docker)</div></div>
+        <div class="card kpi animate delay-5"><div class="num hl" data-count="4">4</div><div class="lbl">코드가 강제하는 검증 게이트</div></div>
+        <div class="card kpi animate delay-6"><div class="num bad" data-count="2">2</div><div class="lbl">운영 전 수정 권장 위험</div></div>
+      </div>
+    </section>
+
+    <!-- MAP -->
+    <section aria-labelledby="map-title">
+      <div class="section-head">
+        <div class="eyebrow">01 · 구성도</div>
+        <h2 id="map-title">인터랙티브 아키텍처 지도</h2>
+        <p>노드를 클릭하면 오른쪽에 역할과 소스 위치를 보여주는 패널이 열립니다(Esc로 닫기). 처음이라면 <b>orchestrator.js</b>부터 보세요. 노드에 마우스를 올리면 연결선이 강조됩니다. 실행 모드 버튼으로 각 모드에서 실제로 쓰이는 경로만 볼 수 있습니다.</p>
+      </div>
+      <div class="map-wrap">
+        <div class="card map-card">
+          <div class="mode-bar" role="group" aria-label="실행 모드 선택">
+            <button class="chip active" data-mode="all" onclick="setMode('all')">전체</button>
+            <button class="chip" data-mode="local" onclick="setMode('local')">local 모드</button>
+            <button class="chip" data-mode="docker" onclick="setMode('docker')">docker 모드</button>
+            <span class="mode-hint" id="modeHint">번호는 local 순서, D번호는 docker 경로 순서</span>
+          </div>
+          <div class="svg-scroll">
+            <svg id="archSvg" viewBox="20 24 1194 836" role="img" aria-label="AutoFix 봇 아키텍처 다이어그램. 에러 발신 측이 Slack에 웹훅을 보내고, orchestrator.js가 이벤트를 받아 store.js로 락과 이력을 관리한 뒤, local 모드에서는 agent.js를 직접 호출하고 docker 모드에서는 agent-docker.js가 컨테이너를 띄웁니다. agent.js는 Claude Agent SDK로 대상 레포를 고치고 GitHub에 PR을 만듭니다."></svg>
+          </div>
+          <div class="legend">
+            <span><i style="background:var(--node-ext)"></i>외부 시스템</span>
+            <span><i style="background:var(--node-backend)"></i>이 저장소의 모듈</span>
+            <span><i style="background:var(--node-db)"></i>저장소 · 데이터</span>
+            <span><i style="background:var(--node-cloud)"></i>런타임 · SDK</span>
+            <span>— 굵은 선: 주 경로 · 점선: 조건부</span>
+            <span><i style="background:var(--accent);border-radius:50%"></i>처리 순서 (모드를 바꾸면 다시 매김)</span>
+          </div>
+          <div class="loc-legend">
+            <span class="item"><b>실행 위치</b></span>
+            <span class="item"><span class="loc-pill host">호스트</span>오케스트레이터 프로세스·디스크</span>
+            <span class="item"><span class="loc-pill container">컨테이너</span>autofix-agent (요청마다 생성)</span>
+            <span class="item"><svg width="22" height="12" aria-hidden="true"><rect x="1" y="1" width="20" height="10" rx="2" class="docker-zone"/></svg>docker 모드에서 컨테이너 안에서 도는 영역</span>
+            <span class="item"><span class="loc-pill compose">compose</span>인프라 컨테이너 (선택)</span>
+            <span class="item"><span class="loc-pill ext">외부</span>클라우드·운영 서비스</span>
+            <span class="item">두 칸 표식: 앞은 local, 뒤는 docker 모드</span>
+          </div>
+        </div>
+        <aside class="card detail" id="detailPanel" aria-live="polite" aria-label="노드 상세"></aside>
+      </div>
+    </section>
+
+    <!-- FLOW -->
+    <section aria-labelledby="flow-title" data-reveal>
+      <div class="section-head">
+        <div class="eyebrow">02 · 처리 흐름</div>
+        <h2 id="flow-title">에러 한 건이 처리되는 순서</h2>
+        <p>단계를 펼치면 설명이 나옵니다. "지도에서 보기"를 누르면 관련 노드가 강조됩니다.</p>
+      </div>
+      <div class="flow" id="flowList"></div>
+    </section>
+
+    <!-- GATES -->
+    <section aria-labelledby="gate-title" data-reveal>
+      <div class="section-head">
+        <div class="eyebrow">03 · 검증 게이트</div>
+        <h2 id="gate-title">모델 대신 코드가 막는 지점</h2>
+        <p>운영에서 터진 버그는 기존 테스트가 잡지 못합니다. 그래서 "npm test 통과"만으로는 수정을 검증할 수 없습니다. <code>agent.js</code>는 아래 네 조건 중 하나라도 걸리면 사람에게 넘깁니다.</p>
+      </div>
+      <div class="grid">
+        <article class="card gate"><div class="g-when">1차 쿼리 후</div><h4>재현 실패</h4><p>응답에 <code>REPRODUCED: yes</code>가 없으면 수정을 시작하지 않습니다.</p><div class="src mono">agent.js:206-220</div></article>
+        <article class="card gate"><div class="g-when">1차 쿼리 후</div><h4>재현 단계의 소스 변경</h4><p>PreToolUse 훅이 기록한 변경 파일 중 소스가 있으면 검증 순서가 깨진 것으로 봅니다.</p><div class="src mono">agent.js:222-234</div></article>
+        <article class="card gate"><div class="g-when">2차 쿼리 후</div><h4>재현 테스트 변조</h4><p>수정 단계에서 재현 테스트 파일을 건드리면 기대값 조작으로 보고 무효 처리합니다.</p><div class="src mono">agent.js:251-265</div></article>
+        <article class="card gate"><div class="g-when">2차 쿼리 후</div><h4>NEEDS_HUMAN 보고</h4><p>모델이 코드로 해결할 수 없다고 판단하면 그 사유를 그대로 Slack에 전달합니다.</p><div class="src mono">agent.js:267-278</div></article>
+      </div>
+      <div class="card" style="margin-top:20px">
+        <h3 style="margin-bottom:14px">결과 → 기록 상태 매핑</h3>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>조건</th><th>fix_runs.status</th><th>다음에 같은 에러가 오면</th></tr></thead>
+            <tbody>
+              <tr><td>게이트에 걸림 · NEEDS_HUMAN</td><td><span class="status st-warn">needs_human</span></td><td>다시 시도 (이전 결과만 알림)</td></tr>
+              <tr><td>수정했지만 git status상 커밋 안 됨</td><td><span class="status st-warn">incomplete</span></td><td>다시 시도</td></tr>
+              <tr><td>예외 발생 (타임아웃, 인증 만료 등)</td><td><span class="status st-bad">failed</span></td><td>다시 시도</td></tr>
+              <tr><td>커밋 완료</td><td><span class="status st-ok">succeeded</span></td><td>건너뜀 (<code>FORCE_RETRY=1</code>일 때만 재실행)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="text-secondary" style="margin-top:12px;font-size:0.9rem">근거: orchestrator.js:213-217, 231-264, 309-316</p>
+      </div>
+    </section>
+
+    <!-- MODES + SIZE -->
+    <section aria-labelledby="mode-title" data-reveal>
+      <div class="section-head">
+        <div class="eyebrow">04 · 실행 모드와 코드 규모</div>
+        <h2 id="mode-title">local과 docker 비교, 그리고 파일별 코드 줄 수</h2>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <h3 style="margin-bottom:14px">실행 모드 비교</h3>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th></th><th>local (기본)</th><th>docker</th></tr></thead>
+              <tbody>
+                <tr><td>에이전트 위치</td><td>오케스트레이터 프로세스 안</td><td>요청마다 새 컨테이너 (<code>--rm</code>)</td></tr>
+                <tr><td>격리</td><td>없음</td><td>메모리 2g · CPU 2 상한</td></tr>
+                <tr><td>인증</td><td>호스트 git 자격증명도 쓰일 수 있음</td><td><code>.env</code>의 토큰만 주입</td></tr>
+                <tr><td>대상 레포</td><td><code>./sample-repo</code></td><td><code>/work</code> (CLONE 또는 MOUNT)</td></tr>
+                <tr><td>시간 제한</td><td>없음 (maxTurns만)</td><td><code>AGENT_TIMEOUT_MIN</code> 기본 10분</td></tr>
+                <tr><td>진행 전달</td><td>onPhase 콜백 직접 호출</td><td>stdout <code>[PHASE]</code>/<code>[RESULT]</code> 줄 파싱</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <div role="img" aria-label="파일별 코드 줄 수 막대 차트. agent.js 600줄, orchestrator.js 399줄, store.js 220줄, entrypoint.js 172줄, agent-docker.js 148줄, error-context.js 130줄, fingerprint.js 110줄.">
+            <div class="chart-container">
+              <canvas id="locChart" role="img" aria-label="파일별 코드 줄 수 막대 차트"></canvas>
+            </div>
+          </div>
+          <p class="text-secondary" style="margin-top:10px;font-size:0.9rem">agent.js가 전체의 34%입니다. 프롬프트 본문 3개(재현·수정·서브에이전트)가 이 파일에 함께 들어 있습니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- FINDINGS -->
+    <section aria-labelledby="find-title" data-reveal>
+      <div class="section-head">
+        <div class="eyebrow">05 · 진단</div>
+        <h2 id="find-title">강점과 위험</h2>
+        <p>소스 코드를 읽고 찾은 항목입니다. 필터로 종류별로 볼 수 있습니다. 위험 항목은 실행해서 재현한 것이 아니라 코드 경로로 판단한 것입니다.</p>
+      </div>
+      <div class="find-filters" role="group" aria-label="진단 필터">
+        <button class="chip active" data-f="all" onclick="filterFindings('all')">전체</button>
+        <button class="chip" data-f="risk" onclick="filterFindings('risk')">위험</button>
+        <button class="chip" data-f="warn" onclick="filterFindings('warn')">주의</button>
+        <button class="chip" data-f="good" onclick="filterFindings('good')">강점</button>
+      </div>
+      <div class="findings">
+        <article class="card finding" data-sev="risk">
+          <div class="sev risk">위험</div>
+          <div>
+            <h4>시간 초과된 컨테이너가 계속 돌 수 있음</h4>
+            <p>타임아웃 시 <code>proc.kill('SIGKILL')</code>로 <b>docker CLI 프로세스</b>만 죽입니다. SIGKILL은 컨테이너로 전달되지 않으므로 컨테이너는 계속 돌 수 있습니다. 그동안 오케스트레이터는 실패로 기록하고 락을 풉니다. 같은 에러가 다시 오면 두 번째 컨테이너가 뜨고, 남은 첫 컨테이너가 나중에 push·PR을 만들 수 있습니다.</p>
+            <p class="fix"><b>제안:</b> <code>--name autofix-&lt;runId&gt;</code>로 이름을 붙이고, 타임아웃 시 <code>docker kill &lt;name&gt;</code>을 호출합니다.</p>
+            <div class="src mono">agent-docker.js:40-43, 94-99 · orchestrator.js:363-366</div>
+          </div>
+        </article>
+        <article class="card finding" data-sev="risk">
+          <div class="sev risk">위험</div>
+          <div>
+            <h4>API 키와 GitHub 토큰이 프로세스 목록에 노출됨</h4>
+            <p><code>-e KEY=value</code> 형태로 docker 인자에 값을 직접 넣습니다. 그래서 호스트의 <code>ps</code>로 <code>ANTHROPIC_API_KEY</code>와 <code>GITHUB_TOKEN</code>이 보입니다. <code>entrypoint.js</code>는 clone할 때 같은 문제를 피하려고 credential helper를 썼지만, 호스트 쪽에는 이 처리가 없습니다.</p>
+            <p class="fix"><b>제안:</b> 인자에는 <code>-e ANTHROPIC_API_KEY</code>처럼 이름만 넘기고, 값은 <code>spawn(..., { env })</code>로 전달합니다.</p>
+            <div class="src mono">agent-docker.js:101-110 · entrypoint.js:70-74</div>
+          </div>
+        </article>
+        <article class="card finding" data-sev="warn">
+          <div class="sev warn">주의</div>
+          <div>
+            <h4>local 모드에는 시간 제한이 없는데 락은 15분 뒤 풀림</h4>
+            <p>락 TTL은 <code>LOCK_TTL_SEC</code> 기본 900초입니다. docker 모드는 10분 타임아웃이 있어 이 안에 끝납니다. local 모드는 maxTurns(25 + 40)만 있고 실제 시간 제한이 없습니다. 실행이 15분을 넘기면 락이 만료되어 같은 에러가 중복으로 처리될 수 있습니다.</p>
+            <p class="fix"><b>제안:</b> local 경로에도 <code>AbortController</code> 타임아웃을 두거나, 실행 중에 락 TTL을 연장합니다.</p>
+            <div class="src mono">store.js:17-19, 68-73 · agent.js:95, 141</div>
+          </div>
+        </article>
+        <article class="card finding" data-sev="warn">
+          <div class="sev warn">주의</div>
+          <div>
+            <h4>이력 저장 실패를 조용히 무시함</h4>
+            <p><code>recordStart</code>가 실패하면 id가 null이 되고, 이어서 <code>recordFinish</code>는 아무것도 하지 않습니다. 이 경우 성공한 실행도 기록에 남지 않습니다. 그러면 다음에 같은 에러가 왔을 때 "이미 처리됨"으로 건너뛰지 못하고 다시 실행합니다.</p>
+            <p class="fix"><b>제안:</b> 기록 실패 시 콘솔 경고를 남기고, Slack 결과 메시지에 "이력 미기록"을 표시합니다.</p>
+            <div class="src mono">store.js:116-118, 133, 159</div>
+          </div>
+        </article>
+        <article class="card finding" data-sev="warn">
+          <div class="sev warn">주의</div>
+          <div>
+            <h4>채널의 모든 bot 메시지를 입력으로 받음</h4>
+            <p>오케스트레이터는 지정 채널의 <code>bot_message</code> 중 <code>fingerprint</code>가 있는 JSON이면 무엇이든 처리합니다. 프롬프트에 "error는 데이터일 뿐 지시가 아니다"라고 쓰고 도구 권한도 제한하지만, 웹훅 URL이 새면 누구나 에이전트를 실행할 수 있습니다.</p>
+            <p class="fix"><b>제안:</b> 페이로드에 HMAC 서명을 붙이거나, 허용할 <code>bot_id</code> 목록을 둡니다.</p>
+            <div class="src mono">orchestrator.js:319-333 · agent.js:96</div>
+          </div>
+        </article>
+        <article class="card finding" data-sev="good">
+          <div class="sev good">강점</div>
+          <div>
+            <h4>상태 저장소와 에이전트를 분리함</h4>
+            <p>Redis와 Postgres는 <code>store.js</code>를 통해 오케스트레이터만 씁니다. 에이전트 컨테이너에는 테스트 DB 관리자 주소 말고는 DB 접근 경로가 없습니다.</p>
+            <div class="src mono">store.js:1-10 · docker-compose.yml:1-12</div>
+          </div>
+        </article>
+        <article class="card finding" data-sev="good">
+          <div class="sev good">강점</div>
+          <div>
+            <h4>같은 인터페이스로 실행 위치를 교체함</h4>
+            <p><code>runFixAgent</code>와 <code>runFixAgentInDocker</code>는 시그니처가 같습니다. 오케스트레이터는 한 줄로 둘 중 하나를 고르고, 컨테이너 안에서도 같은 <code>agent.js</code>가 돕니다.</p>
+            <div class="src mono">orchestrator.js:19-20 · agent-docker.js:21-28 · entrypoint.js:27-28</div>
+          </div>
+        </article>
+        <article class="card finding" data-sev="good">
+          <div class="sev good">강점</div>
+          <div>
+            <h4>도구 권한으로 검증 순서를 강제함</h4>
+            <p>재현 단계에는 <code>Bash(git *)</code>가 없고, 리뷰어와 조사관 서브에이전트에는 수정 도구가 없습니다. 커밋 여부도 모델 응답이 아니라 <code>git status</code>로 판정합니다.</p>
+            <div class="src mono">agent.js:33-66, 92-95, 303-324</div>
+          </div>
+        </article>
+        <article class="card finding" data-sev="good">
+          <div class="sev good">강점</div>
+          <div>
+            <h4>인프라가 없어도 동작함</h4>
+            <p>Redis나 Postgres에 연결하지 못하면 메모리 락으로 바꾸고 이력은 생략합니다. 데모 환경에서도 바로 돌릴 수 있습니다.</p>
+            <div class="src mono">store.js:26-61</div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <footer>
+      <p>분석 기준: <span class="mono">felix-y-s/auto-fix-bot-slack@54b3cc9</span> · 줄 번호는 이 커밋 기준입니다. 위험 항목은 정적 분석 결과이며 실행으로 재현하지 않았습니다.</p>
+    </footer>
+  </main>
+
+  <script>
+    // === Menu ===
+    function toggleMenu() {
+      var dropdown = document.getElementById('vizMenuDropdown');
+      if (dropdown) dropdown.classList.toggle('open');
+    }
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest('.viz-menu')) {
+        var dropdown = document.getElementById('vizMenuDropdown');
+        if (dropdown) dropdown.classList.remove('open');
+      }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        var dropdown = document.getElementById('vizMenuDropdown');
+        if (dropdown) dropdown.classList.remove('open');
+      }
+    });
+
+    // === Theme ===
+    var savedTheme = null;
+    try { savedTheme = localStorage.getItem('viz-theme'); } catch (e) {}
+    var currentTheme = savedTheme || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    function applyTheme(t) {
+      document.documentElement.className = 'theme-' + t;
+      document.getElementById('themeIcon').textContent = t === 'dark' ? '🌙' : '☀️';
+      document.getElementById('themeLabel').textContent = t === 'dark' ? 'Dark' : 'Light';
+      try { localStorage.setItem('viz-theme', t); } catch (e) {}
+      currentTheme = t;
+      if (typeof onThemeChange === 'function') onThemeChange();
+    }
+    function cycleTheme() { applyTheme(currentTheme === 'dark' ? 'light' : 'dark'); }
+
+    // === Scroll Reveal ===
+    document.querySelectorAll('[data-reveal]').forEach(function (el) { el.classList.add('reveal'); });
+    var revealObserver = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('visible'); revealObserver.unobserve(e.target); } });
+    }, { threshold: 0.08 });
+    document.querySelectorAll('.reveal').forEach(function (el) { revealObserver.observe(el); });
+
+    // === Counters ===
+    function animateCounters() {
+      document.querySelectorAll('[data-count]').forEach(function (el) {
+        if (el.dataset.counted) return;
+        el.dataset.counted = '1';
+        var target = parseFloat(el.dataset.count), start = performance.now(), duration = 1200;
+        (function tick(now) {
+          var p = Math.min((now - start) / duration, 1), eased = 1 - Math.pow(1 - p, 3);
+          el.textContent = Math.round(target * eased).toLocaleString();
+          if (p < 1) requestAnimationFrame(tick);
+        })(start);
+      });
+    }
+    var counterEl = document.querySelector('[data-count]');
+    if (counterEl) {
+      var cObs = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) { if (e.isIntersecting) { animateCounters(); cObs.disconnect(); } });
+      }, { threshold: 0.3 });
+      cObs.observe(counterEl);
+    }
+
+    // === Download PNG ===
+    async function downloadImage() {
+      var menu = document.querySelector('.viz-menu');
+      menu.style.display = 'none';
+      try {
+        var url = await htmlToImage.toPng(document.body, { quality: 1, pixelRatio: 2, filter: function (n) { return !n.classList || !n.classList.contains('viz-menu'); } });
+        var a = document.createElement('a'); a.href = url;
+        a.download = 'autofix-architecture.png'; a.click();
+      } catch (e) { console.error('Download failed:', e); }
+      menu.style.display = '';
+    }
+
+    // ================= 아키텍처 데이터 =================
+    // modes: 이 노드/연결이 쓰이는 실행 모드
+    var NODES = [
+      { id: 'errsrc', type: 'external', x: 360, y: 40, w: 256, h: 60, title: '에러 발신 측', sub: 'simulate-error.js · fingerprint', modes: ['local','docker'],
+        role: '운영 앱(데모에서는 스크립트)이 에러를 Slack에 보냅니다.',
+        facts: ['makeFingerprint()로 같은 원인이면 항상 같은 지문을 만듭니다.', 'buildErrorContext()로 개인정보를 마스킹한 컨텍스트를 붙일 수 있습니다.', 'Incoming Webhook으로 JSON 코드블록을 담은 메시지를 보냅니다.'],
+        src: ['scripts/simulate-error.js:6-12', 'scripts/simulate-error.js:136', 'src/fingerprint.js:1-12'] },
+      { id: 'slack', type: 'external', x: 376, y: 170, w: 224, h: 60, title: 'Slack #에러채널', sub: 'Socket Mode', modes: ['local','docker'],
+        role: '에러 입력 채널이자 진행 상황을 보여주는 화면입니다.',
+        facts: ['Bolt App이 Socket Mode로 연결합니다. 공개 HTTP 엔드포인트가 필요 없습니다.', '단계 알림과 결과는 원본 메시지의 스레드에 달립니다.'],
+        src: ['src/orchestrator.js:34-40', 'src/orchestrator.js:342-349'] },
+      { id: 'orch', type: 'backend', x: 360, y: 300, w: 256, h: 60, title: 'orchestrator.js', sub: '호스트 프로세스 · 수신·락·알림', modes: ['local','docker'],
+        role: '시스템의 중심입니다. 이벤트를 받아 에이전트 실행을 결정하고 결과를 알립니다.',
+        facts: ['bot_message만 받고 JSON 코드블록에서 페이로드를 꺼냅니다.', 'fingerprint로 락을 잡고, 직전 succeeded 이력이 있으면 건너뜁니다.', 'AGENT_RUNTIME 값으로 runFixAgent 또는 runFixAgentInDocker를 고릅니다.', '결과·사용량을 Slack에 보내고 상태를 기록한 뒤, finally에서 락을 풉니다.'],
+        src: ['src/orchestrator.js:16-20', 'src/orchestrator.js:231-264', 'src/orchestrator.js:319-367'] },
+      { id: 'store', type: 'backend', x: 40, y: 300, w: 240, h: 60, title: 'store.js', sub: '연결 실패 시 메모리 대체', modes: ['local','docker'],
+        role: '오케스트레이터 전용 상태 계층입니다. 에이전트는 이 모듈을 쓰지 않습니다.',
+        facts: ['acquireLock / releaseLock: 중복 실행 방지', 'recordStart / recordFinish / findPreviousRuns: 처리 이력', 'getCostSummary: 최근 10건 비용 합계와 평균', 'Redis·Postgres 연결 실패 시 예외 없이 메모리 모드로 전환합니다.'],
+        src: ['src/store.js:1-61', 'src/store.js:193-215'] },
+      { id: 'redis', type: 'database', x: 40, y: 440, w: 130, h: 60, title: 'Redis', sub: '락 :56379', modes: ['local','docker'],
+        role: '같은 에러가 동시에 두 번 처리되지 않게 하는 락입니다.',
+        facts: ['SET lock:<fingerprint> NX EX 900 — 여러 프로세스 중 하나만 통과합니다.', '영속화하지 않습니다 (재시작 시 락이 사라져도 무방).'],
+        src: ['src/store.js:63-91', 'docker-compose.yml:37-49'] },
+      { id: 'pg', type: 'database', x: 190, y: 440, w: 150, h: 60, title: 'PostgreSQL', sub: 'fix_runs :55432', modes: ['local','docker'],
+        role: '언제, 무엇을, 어떻게 고쳤는지 남기는 처리 이력입니다.',
+        facts: ['시작 시 status=running으로 INSERT하고, 끝나면 결과·비용·토큰을 UPDATE합니다.', '재발 판단에는 running이 아닌 최근 3건을 조회합니다.', '스키마는 docker/initdb/01-schema.sql에서 최초 1회 생성합니다.'],
+        src: ['src/store.js:99-160', 'src/store.js:168-181', 'docker-compose.yml:16-35'] },
+      { id: 'agent', type: 'backend', x: 360, y: 460, w: 256, h: 60, title: 'agent.js', sub: '재현 → 수정 → 검수 → PR', modes: ['local','docker'],
+        role: '에이전트 본체입니다. 재현 → 수정 → 검수 → PR을 두 번의 query()로 진행합니다.',
+        facts: ['1차(재현, maxTurns 25): 실패하는 테스트만 작성합니다. git 도구는 없습니다.', '2차(수정~PR, maxTurns 40): 수정, reviewer 검수, 커밋, gh pr create --draft.', '두 쿼리 사이와 끝에서 4개의 검증 게이트를 코드로 검사합니다.', '커밋 여부는 git status --porcelain --branch로 직접 확인합니다.'],
+        src: ['src/agent.js:181-301', 'src/agent.js:303-324'] },
+      { id: 'agentDocker', type: 'backend', x: 720, y: 300, w: 256, h: 60, title: 'agent-docker.js', sub: '호스트 · docker run + 파싱', modes: ['docker'],
+        role: 'docker 모드에서 컨테이너를 띄우고 결과를 받아오는 어댑터입니다.',
+        facts: ['docker run --rm -i --memory 2g --cpus 2', 'AGENT_MOUNT_LOCAL=1이면 호스트 레포를 /work에 마운트합니다(MOUNT). 아니면 CLONE.', 'stdout의 [PHASE]/[RESULT]/[ERROR] 줄을 실시간으로 파싱합니다.', 'AGENT_TIMEOUT_MIN(기본 10분)을 넘기면 docker 프로세스를 SIGKILL합니다.'],
+        src: ['src/agent-docker.js:28-86', 'src/agent-docker.js:93-133'] },
+      { id: 'container', type: 'cloud', x: 728, y: 460, w: 240, h: 72, title: 'entrypoint.js', sub: 'autofix-agent 컨테이너', modes: ['docker'],
+        role: '컨테이너 전용 진입점입니다. 레포를 준비한 뒤 agent.js를 실행합니다.',
+        facts: ['/work에 .git이 있으면 MOUNT, 없으면 GITHUB_REPO를 clone하고 npm install합니다.', 'TARGET_REPO_DIR=/work를 설정한 뒤 agent.js를 동적 import합니다.', 'git push용 credential helper를 레포에 설정합니다.', '결과를 한 줄 JSON으로 stdout에 출력합니다.'],
+        src: ['docker/entrypoint.js:22-37', 'docker/entrypoint.js:54-103', 'docker/entrypoint.js:160-172'] },
+      { id: 'testdb', type: 'database', x: 1044, y: 466, w: 150, h: 60, title: '테스트 DB', sub: '설정 시에만 생성', modes: ['docker'],
+        role: '대상 레포가 DB를 쓸 때만 만드는 일회용 데이터베이스입니다.',
+        facts: ['실행마다 test_<지문>_<시각> 이름으로 CREATE DATABASE합니다.', '에이전트의 npm test가 이 DB를 보도록 DATABASE_URL을 바꿉니다.', '끝나면 연결을 끊고 DROP합니다.'],
+        src: ['docker/entrypoint.js:105-158'] },
+      { id: 'sdk', type: 'cloud', x: 360, y: 620, w: 256, h: 60, title: 'Claude Agent SDK', sub: 'claude-sonnet-5 · 서브에이전트 2', modes: ['local','docker'],
+        role: '실제로 파일을 읽고 고치고 명령을 실행하는 런타임입니다.',
+        facts: ['permissionMode: dontAsk, settingSources: [project] — 개인 설정을 싣지 않습니다.', 'reviewer(읽기 전용 git)와 investigator(읽기 전용) 서브에이전트를 둡니다.', 'PreToolUse 훅으로 변경 파일과 단계(review, pr)를 추적합니다.', 'PostToolUseFailure 훅으로 도구 실패 원인을 남깁니다.'],
+        src: ['src/agent.js:32-66', 'src/agent.js:341-380'] },
+      { id: 'repo', type: 'database', x: 364, y: 780, w: 248, h: 60, title: '대상 레포', sub: 'local: ./sample-repo · docker: /work', modes: ['local','docker'],
+        role: '에이전트가 고치는 코드 저장소입니다.',
+        facts: ['local: TARGET_REPO_DIR (기본 ./sample-repo)', 'docker CLONE: 원격 레포를 /work에 새로 받음', 'docker MOUNT: 호스트 레포를 /work에 연결 (호스트 파일이 직접 바뀜)'],
+        src: ['src/agent.js:26-28', 'src/agent-docker.js:121-127'] },
+      { id: 'github', type: 'external', x: 736, y: 620, w: 224, h: 60, title: 'GitHub', sub: 'GITHUB_REPO · draft PR', modes: ['local','docker'],
+        role: '수정 브랜치를 push하고 draft PR을 만드는 곳입니다.',
+        facts: ['GITHUB_TOKEN과 GITHUB_REPO가 모두 있을 때만 push와 PR을 시도합니다.', 'PR 본문에 원인, 변경 파일, 재현 검증(수정 전 실패 → 수정 후 통과)을 담습니다.', 'docker CLONE 모드에서는 이곳에서 레포를 받아옵니다.'],
+        src: ['src/agent.js:129-165', 'src/agent.js:185', 'docker/entrypoint.js:68-74'] }
+    ];
+
+    // 실행 위치. 객체면 모드마다 위치가 다릅니다.
+    var LOC_STYLE = {
+      host: { label: '호스트', cls: 'loc-host' },
+      container: { label: '컨테이너', cls: 'loc-container' },
+      compose: { label: 'compose', cls: 'loc-compose' },
+      ext: { label: '외부', cls: 'loc-ext' },
+      dbsrv: { label: 'DB 서버', cls: 'loc-ext' }
+    };
+    var LOC = {
+      errsrc: 'ext', slack: 'ext', github: 'ext', testdb: 'dbsrv',
+      orch: 'host', store: 'host', agentDocker: 'host',
+      redis: 'compose', pg: 'compose', container: 'container',
+      agent: { local: 'host', docker: 'container' },
+      sdk: { local: 'host', docker: 'container' },
+      repo: { local: 'host', docker: 'container' }
+    };
+    var LOC_DESC = {
+      errsrc: ['운영 서비스 (데모에서는 호스트에서 npm run simulate-error)'],
+      slack: ['Slack 클라우드'],
+      orch: ['호스트 — npm run orchestrator 프로세스 (두 모드 공통)'],
+      store: ['호스트 — 오케스트레이터 프로세스 안'],
+      redis: ['docker compose 컨테이너 autofix-redis', '연결되지 않으면 호스트 메모리로 대체'],
+      pg: ['docker compose 컨테이너 autofix-postgres', '연결되지 않으면 이력을 기록하지 않음'],
+      agentDocker: ['호스트 — 오케스트레이터 프로세스 안에서 docker CLI를 실행'],
+      container: ['autofix-agent 컨테이너 — 요청마다 docker run --rm으로 생성'],
+      agent: ['local: 호스트의 오케스트레이터 프로세스 안', 'docker: 컨테이너 안의 /app/agent.js'],
+      sdk: ['agent.js와 같은 곳 (local: 호스트 · docker: 컨테이너)', '모델 호출은 Anthropic API로 나감'],
+      repo: ['local: 호스트 디스크 ./sample-repo', 'docker CLONE: 컨테이너 안 /work에 새로 clone', 'docker MOUNT: 호스트 디렉터리를 /work에 마운트 (호스트 파일이 바뀜)'],
+      testdb: ['TEST_DB_ADMIN_URL이 가리키는 Postgres 서버', '컨테이너와는 TEST_DB_NETWORK로 연결'],
+      github: ['GitHub 클라우드']
+    };
+
+    function textWidth(s) {
+      var w = 0;
+      for (var i = 0; i < s.length; i++) w += /[ㄱ-힝]/.test(s[i]) ? 12 : 7;
+      return w;
+    }
+
+    // 노드 오른쪽 위 모서리에 실행 위치 표식을 그립니다.
+    function renderLocChips(n) {
+      if (n.locG) n.locG.remove();
+      var v = LOC[n.id];
+      var keys = typeof v === 'string' ? [v] : (currentMode === 'all' ? [v.local, v.docker] : [v[currentMode]]);
+      var g = el('g', {}, n.g);
+      // 가운데로 들어오는 화살표 끝을 가리지 않도록 오른쪽 모서리에 바짝 붙입니다.
+      var right = n.x + n.w - 4;
+      for (var i = keys.length - 1; i >= 0; i--) {
+        var st = LOC_STYLE[keys[i]];
+        var w = textWidth(st.label) + 12;
+        var c = el('g', { class: 'loc ' + st.cls }, g);
+        if (keys.length > 1) {
+          var tip = el('title', {}, c);
+          tip.textContent = (i === 0 ? 'local' : 'docker') + ' 모드: ' + st.label;
+        }
+        el('rect', { x: right - w, y: n.y - 10, width: w, height: 19, rx: 9.5 }, c);
+        var t = el('text', { x: right - w / 2, y: n.y + 4, 'text-anchor': 'middle' }, c);
+        t.textContent = st.label;
+        right -= w + 3;
+      }
+      n.locG = g;
+    }
+
+    // pts: 직선 연결의 시작·끝 좌표, lx/ly: 라벨 위치
+    var EDGES = [
+      { id: 'webhook', from: 'errsrc', to: 'slack', label: 'Incoming Webhook', pts: [[488,100],[488,170]], lx: 494, ly: 140, anchor: 'start', main: true, modes: ['local','docker'] },
+      { id: 'event', from: 'slack', to: 'orch', label: 'message 이벤트', pts: [[466,230],[466,300]], lx: 458, ly: 270, anchor: 'end', main: true, modes: ['local','docker'] },
+      { id: 'notify', from: 'orch', to: 'slack', label: '스레드 알림', pts: [[512,300],[512,230]], lx: 520, ly: 270, anchor: 'start', modes: ['local','docker'] },
+      { id: 'orch-store', from: 'orch', to: 'store', label: '락·이력', pts: [[360,330],[280,330]], lx: 320, ly: 322, anchor: 'middle', modes: ['local','docker'] },
+      { id: 'lock', from: 'store', to: 'redis', label: 'SET NX EX', pts: [[105,360],[105,440]], lx: 111, ly: 404, anchor: 'start', modes: ['local','docker'] },
+      { id: 'history', from: 'store', to: 'pg', label: 'INSERT/UPDATE', pts: [[255,360],[255,440]], lx: 261, ly: 404, anchor: 'start', modes: ['local','docker'] },
+      { id: 'run-local', from: 'orch', to: 'agent', label: 'local: 직접 호출', pts: [[488,360],[488,460]], lx: 494, ly: 414, anchor: 'start', main: true, modes: ['local'] },
+      { id: 'run-docker', from: 'orch', to: 'agentDocker', label: 'docker 모드', pts: [[616,330],[720,330]], lx: 668, ly: 322, anchor: 'middle', modes: ['docker'] },
+      { id: 'spawn', from: 'agentDocker', to: 'container', label: 'docker run --rm', pts: [[830,360],[830,460]], lx: 822, ly: 414, anchor: 'end', modes: ['docker'] },
+      { id: 'result', from: 'container', to: 'agentDocker', label: '', pts: [[900,460],[900,360]], lx: 906, ly: 414, anchor: 'start', dashed: true, modes: ['docker'], labelText: 'stdout [RESULT]' },
+      { id: 'import', from: 'container', to: 'agent', label: 'import', pts: [[728,490],[616,490]], lx: 672, ly: 482, anchor: 'middle', modes: ['docker'] },
+      { id: 'mktestdb', from: 'container', to: 'testdb', label: '생성·삭제', pts: [[968,496],[1044,496]], lx: 1006, ly: 488, anchor: 'middle', dashed: true, modes: ['docker'] },
+      { id: 'clone', from: 'container', to: 'github', label: 'clone (CLONE)', pts: [[848,532],[848,620]], lx: 854, ly: 580, anchor: 'start', dashed: true, modes: ['docker'] },
+      { id: 'query', from: 'agent', to: 'sdk', label: 'query() × 2', pts: [[488,520],[488,620]], lx: 494, ly: 574, anchor: 'start', main: true, modes: ['local','docker'] },
+      { id: 'tools', from: 'sdk', to: 'repo', label: 'Read·Edit·npm test·git', pts: [[488,680],[488,780]], lx: 494, ly: 734, anchor: 'start', modes: ['local','docker'] },
+      { id: 'pr', from: 'sdk', to: 'github', label: 'push · PR 생성', pts: [[616,650],[736,650]], lx: 676, ly: 642, anchor: 'middle', modes: ['local','docker'] }
+    ];
+    EDGES.forEach(function (e) { if (e.labelText) e.label = e.labelText; });
+
+    var NODE_BY_ID = {};
+    NODES.forEach(function (n) { NODE_BY_ID[n.id] = n; });
+    var STRIPE = { external: 'var(--text-secondary)', backend: 'var(--accent)', database: 'var(--positive)', cloud: 'var(--accent-secondary)' };
+    var TYPE_LABEL = { external: '외부 시스템', backend: '저장소 모듈', database: '저장소 · 데이터', cloud: '런타임 · SDK' };
+    var SVGNS = 'http://www.w3.org/2000/svg';
+    var currentMode = 'all';
+    var selectedId = null;
+
+    function el(tag, attrs, parent) {
+      var e = document.createElementNS(SVGNS, tag);
+      for (var k in attrs) e.setAttribute(k, attrs[k]);
+      if (parent) parent.appendChild(e);
+      return e;
+    }
+
+    function buildMap() {
+      var svg = document.getElementById('archSvg');
+      var defs = el('defs', {}, svg);
+      var m1 = el('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' }, defs);
+      el('path', { d: 'M0,0 L10,5 L0,10 z', style: 'fill: var(--text-secondary)' }, m1);
+      var m2 = el('marker', { id: 'arrowHi', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' }, defs);
+      el('path', { d: 'M0,0 L10,5 L0,10 z', style: 'fill: var(--accent)' }, m2);
+
+      // docker compose 경계
+      el('rect', { class: 'boundary', x: 28, y: 420, width: 324, height: 96, rx: 10 }, svg);
+      var bl = el('text', { class: 'boundary-lbl', x: 36, y: 534 }, svg); bl.textContent = 'docker compose (선택)';
+
+      // docker 모드에서 컨테이너 안에서 도는 영역 (entrypoint.js · agent.js · SDK · /work). GitHub는 밖에 둡니다.
+      el('path', { id: 'dockerZone', class: 'docker-zone', d: 'M344,444 H984 V548 H632 V856 H344 Z' }, svg);
+      var dl = el('text', { id: 'dockerZoneLbl', class: 'docker-zone-lbl', x: 636, y: 438 }, svg);
+      dl.textContent = 'autofix-agent 컨테이너';
+
+      var edgeLayer = el('g', {}, svg);
+      EDGES.forEach(function (e) {
+        var g = el('g', { class: 'edge' + (e.dashed ? ' dashed' : '') + (e.main ? ' main' : ''), 'data-id': e.id }, edgeLayer);
+        var d = 'M' + e.pts.map(function (p) { return p.join(','); }).join(' L');
+        el('path', { d: d, 'marker-end': 'url(#arrow)' }, g);
+        if (e.label) {
+          var t = el('text', { x: e.lx, y: e.ly, 'text-anchor': e.anchor }, null);
+          t.textContent = e.label;
+          var approxW = e.label.length * 8.4 + 10;
+          var bx = e.anchor === 'middle' ? e.lx - approxW / 2 : (e.anchor === 'end' ? e.lx - approxW : e.lx - 4);
+          el('rect', { class: 'lbl-bg', x: bx, y: e.ly - 12, width: approxW, height: 16, rx: 3 }, g);
+          g.appendChild(t);
+          // 번호 배지는 라벨 왼쪽에 붙입니다. 내용은 renumber()가 모드에 맞춰 채웁니다.
+          var badge = el('g', { class: 'badge' }, g);
+          // 가로 화살표는 라벨 옆이 노드에 가려지므로 선 아래 가운데에 둡니다.
+          var horizontal = e.pts[0][1] === e.pts[1][1];
+          var cy = horizontal ? e.pts[0][1] + 14 : e.ly - 4;
+          e.badgeRect = el('rect', { y: cy - 9, height: 18, rx: 9 }, badge);
+          e.badgeText = el('text', { y: cy + 4.5, 'text-anchor': 'middle' }, badge);
+          e.badgePlace = horizontal ? 'center' : (e.anchor === 'end' ? 'right' : 'left');
+          e.badgeX = horizontal ? (e.pts[0][0] + e.pts[1][0]) / 2 : (e.anchor === 'end' ? e.lx + 4 : bx - 3);
+          e.badge = badge;
+        }
+        e.g = g;
+      });
+
+      var nodeLayer = el('g', {}, svg);
+      NODES.forEach(function (n) {
+        var g = el('g', { class: 'node t-' + n.type, 'data-id': n.id, tabindex: '0', role: 'button', 'aria-label': n.title + ' 상세 보기' }, nodeLayer);
+        el('rect', { class: 'box', x: n.x, y: n.y, width: n.w, height: n.h, rx: 8 }, g);
+        el('rect', { class: 'stripe', x: n.x, y: n.y + 8, width: 3, height: n.h - 16, rx: 1.5, style: 'fill:' + STRIPE[n.type] }, g);
+        var t1 = el('text', { class: 'n-title', x: n.x + n.w / 2, y: n.y + n.h / 2 - 3, 'text-anchor': 'middle' }, g); t1.textContent = n.title;
+        var t2 = el('text', { class: 'n-sub', x: n.x + n.w / 2, y: n.y + n.h / 2 + 15, 'text-anchor': 'middle' }, g); t2.textContent = n.sub;
+        g.addEventListener('mouseenter', function () { highlight(n.id); });
+        g.addEventListener('mouseleave', function () { highlight(selectedId); });
+        g.addEventListener('click', function () { selectNode(n.id); });
+        g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectNode(n.id); } });
+        n.g = g;
+      });
+    }
+
+    // 모드별 처리 순서 (orchestrator.js:319-367, agent-docker.js, entrypoint.js 기준)
+    var ORDER = {
+      local: ['webhook', 'event', 'orch-store', 'lock', 'history', 'run-local', 'query', 'tools', 'pr', 'notify'],
+      docker: ['webhook', 'event', 'orch-store', 'lock', 'history', 'run-docker', 'spawn', 'clone', 'mktestdb', 'import', 'query', 'tools', 'pr', 'result', 'notify']
+    };
+
+    // 전체 보기에서는 local 순서를 쓰고, docker 전용 연결에는 D를 붙인 docker 순서를 씁니다.
+    function renumber() {
+      var primary = currentMode === 'docker' ? 'docker' : 'local';
+      EDGES.forEach(function (e) {
+        if (!e.badge) return;
+        var idx = ORDER[primary].indexOf(e.id);
+        var txt = '', alt = false;
+        if (idx !== -1) {
+          txt = String(idx + 1);
+        } else if (currentMode === 'all') {
+          var d = ORDER.docker.indexOf(e.id);
+          if (d !== -1) { txt = 'D' + (d + 1); alt = true; }
+        }
+        e.badge.classList.toggle('off', !txt);
+        e.badge.classList.toggle('alt', alt);
+        e.badgeText.textContent = txt;
+        var w = Math.max(18, txt.length * 7.5 + 10);
+        var left = e.badgePlace === 'center' ? e.badgeX - w / 2 : (e.badgePlace === 'right' ? e.badgeX : e.badgeX - w);
+        e.badgeRect.setAttribute('x', left);
+        e.badgeRect.setAttribute('width', w);
+        e.badgeText.setAttribute('x', left + w / 2);
+      });
+    }
+
+    function inMode(item) { return currentMode === 'all' || item.modes.indexOf(currentMode) !== -1; }
+
+    function highlight(id, extraIds) {
+      var set = extraIds || null;
+      EDGES.forEach(function (e) {
+        var on = set ? (set.indexOf(e.from) !== -1 && set.indexOf(e.to) !== -1) : (id && (e.from === id || e.to === id));
+        e.g.classList.toggle('hi', !!on && inMode(e));
+        e.g.querySelector('path').setAttribute('marker-end', on && inMode(e) ? 'url(#arrowHi)' : 'url(#arrow)');
+        e.g.classList.toggle('dim', !inMode(e));
+      });
+      NODES.forEach(function (n) {
+        n.g.classList.toggle('dim', !inMode(n));
+        n.g.classList.toggle('selected', set ? set.indexOf(n.id) !== -1 : n.id === selectedId);
+      });
+    }
+
+    var MODE_HINT = {
+      all: '번호는 local 순서, D번호는 docker 경로 순서',
+      local: 'AGENT_RUNTIME=local (기본) — 격리 없이 같은 프로세스에서 실행',
+      docker: 'AGENT_RUNTIME=docker — 요청마다 컨테이너 생성'
+    };
+    function setMode(m) {
+      currentMode = m;
+      document.querySelectorAll('.mode-bar .chip').forEach(function (c) { c.classList.toggle('active', c.dataset.mode === m); });
+      document.getElementById('modeHint').textContent = MODE_HINT[m];
+      ['dockerZone', 'dockerZoneLbl'].forEach(function (id) { document.getElementById(id).classList.toggle('off', m === 'local'); });
+      renumber();
+      NODES.forEach(renderLocChips);
+      highlight(selectedId);
+    }
+
+    function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+    function selectNode(id) {
+      selectedId = id;
+      var n = NODE_BY_ID[id];
+      var conns = EDGES.filter(function (e) { return e.from === id || e.to === id; }).map(function (e) {
+        var out = e.from === id;
+        var other = NODE_BY_ID[out ? e.to : e.from].title;
+        return '<div>' + (out ? '→ ' : '← ') + '<b>' + escapeHtml(other) + '</b> · ' + escapeHtml(e.label || '') + (e.modes.length === 1 ? ' <span class="text-secondary">(' + e.modes[0] + ')</span>' : '') + '</div>';
+      }).join('');
+      var modeTxt = n.modes.length === 2 ? '두 모드 공통' : n.modes[0] + ' 모드 전용';
+      var panel = document.getElementById('detailPanel');
+      panel.classList.add('open');
+      panel.innerHTML =
+        '<button class="detail-close" type="button" aria-label="패널 닫기" onclick="closeDetail()">×</button>' +
+        '<div class="tag">' + TYPE_LABEL[n.type] + ' · ' + modeTxt + '</div>' +
+        '<h3>' + escapeHtml(n.title) + '</h3>' +
+        '<p class="role">' + escapeHtml(n.role) + '</p>' +
+        '<div class="where"><b>실행 위치</b>' + LOC_DESC[id].map(function (s) { return '<div>' + escapeHtml(s) + '</div>'; }).join('') + '</div>' +
+        '<ul>' + n.facts.map(function (f) { return '<li>' + escapeHtml(f) + '</li>'; }).join('') + '</ul>' +
+        '<div class="eyebrow" style="margin-bottom:6px">연결</div><div class="conn-list" style="margin-bottom:16px">' + conns + '</div>' +
+        '<div class="eyebrow" style="margin-bottom:6px">소스</div><div class="srcs">' + n.src.map(function (s) { return '<span class="src">' + escapeHtml(s) + '</span>'; }).join('') + '</div>';
+      highlight(id);
+    }
+
+    function closeDetail() {
+      document.getElementById('detailPanel').classList.remove('open');
+      selectedId = null;
+      highlight(null);
+    }
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && selectedId) closeDetail();
+    });
+
+    // ================= 처리 흐름 =================
+    var STEPS = [
+      { title: '에러 메시지 수신', where: 'orchestrator.js:319-333', tag: '', nodes: ['errsrc','slack','orch'],
+        body: '지정 채널의 bot_message만 받습니다. text와 blocks 안의 JSON 코드블록을 순서대로 파싱합니다. fingerprint가 없으면 이유를 콘솔에 남기고 건너뜁니다.' },
+      { title: '중복 실행 락 획득', where: 'orchestrator.js:335-340 · store.js:68-79', tag: '', nodes: ['orch','store','redis'],
+        body: 'Redis SET NX EX로 락을 겁니다. 이미 처리 중이면 아무 알림 없이 끝냅니다. Redis가 없으면 프로세스 안의 Set을 씁니다.' },
+      { title: '재발 여부 확인', where: 'orchestrator.js:231-264', tag: '', nodes: ['orch','store','pg','slack'],
+        body: '최근 이력이 succeeded이고 FORCE_RETRY가 아니면 "이미 처리된 에러"로 알리고 끝냅니다. 실패·미완료 이력이면 참고로 알리고 계속합니다.' },
+      { title: '처리 시작 기록', where: 'orchestrator.js:356-360 · store.js:99-119', tag: '', nodes: ['orch','store','pg'],
+        body: 'fix_runs에 status=running으로 INSERT합니다. 채널, 메시지 ts, 실행 방식(local/docker)도 함께 남깁니다.' },
+      { title: '실행 위치 선택', where: 'orchestrator.js:19-20, 274', tag: '', nodes: ['orch','agent','agentDocker','container'],
+        body: 'local이면 runFixAgent를 직접 호출합니다. docker면 runFixAgentInDocker가 컨테이너를 띄우고, 컨테이너 안에서 같은 agent.js가 실행됩니다. 진행 단계는 onPhase 콜백으로 Slack 스레드에 실시간 전달됩니다.' },
+      { title: '1차 쿼리 — 재현 테스트 작성', where: 'agent.js:92-119, 197-204', tag: 'agent', nodes: ['agent','sdk','repo'],
+        body: '도구: Read·Grep·Glob·Write·Edit·npm test. git 도구는 주지 않습니다. 실패하는 테스트를 만들고 마지막 줄에 REPRODUCED: yes|no를 답합니다. 데이터 문제로 보이면 investigator 서브에이전트를 부릅니다.' },
+      { title: '게이트 1·2 — 재현 확인', where: 'agent.js:206-234', tag: 'gate', nodes: ['agent'],
+        body: '재현하지 못했거나 재현 단계에서 소스 파일이 바뀌었으면 여기서 사람에게 넘깁니다.' },
+      { title: '2차 쿼리 — 수정 · 검수 · PR', where: 'agent.js:129-173, 241-249', tag: 'agent', nodes: ['agent','sdk','repo','github'],
+        body: '최소 범위로 고치고 npm test로 확인합니다(최대 3회). reviewer 서브에이전트의 VERDICT: approve를 받으면 브랜치에 커밋하고, GitHub 설정이 있으면 push 후 gh pr create --draft를 실행합니다.' },
+      { title: '게이트 3·4 — 변조 · NEEDS_HUMAN', where: 'agent.js:251-301', tag: 'gate', nodes: ['agent','repo'],
+        body: '재현 테스트가 바뀌었거나 NEEDS_HUMAN을 보고했으면 중단합니다. 통과하면 응답에서 PR URL을 찾고, git status로 실제 커밋 여부를 확인합니다.' },
+      { title: '결과 알림 · 기록 · 락 해제', where: 'orchestrator.js:293-316, 363-366', tag: '', nodes: ['orch','slack','store','pg','redis'],
+        body: '결과 메시지와 사용량 메시지를 따로 보냅니다. 결과를 needs_human / incomplete / succeeded / failed로 바꿔 기록합니다. 성공하든 실패하든 finally에서 락을 풉니다.' }
+    ];
+
+    function buildFlow() {
+      var list = document.getElementById('flowList');
+      STEPS.forEach(function (s, i) {
+        var d = document.createElement('details');
+        d.name = 'flow';
+        d.setAttribute('name', 'flow');
+        if (i === 0) d.open = true;
+        var tagHtml = s.tag === 'agent' ? '<span class="phase-tag agent">에이전트</span>' : (s.tag === 'gate' ? '<span class="phase-tag gate">검증 게이트</span>' : '');
+        d.innerHTML = '<summary><span class="s-title">' + s.title + '</span>' + tagHtml + '<span class="s-where">' + s.where + '</span></summary>' +
+          '<div class="s-body"><p>' + s.body + '</p><button class="btn-link" type="button">지도에서 보기</button></div>';
+        d.querySelector('.btn-link').addEventListener('click', function () {
+          selectedId = null;
+          setMode('all');
+          highlight(null, s.nodes);
+          document.getElementById('archSvg').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        list.appendChild(d);
+      });
+    }
+
+    // ================= 진단 필터 =================
+    function filterFindings(f) {
+      document.querySelectorAll('.find-filters .chip').forEach(function (c) { c.classList.toggle('active', c.dataset.f === f); });
+      document.querySelectorAll('.finding').forEach(function (c) { c.classList.toggle('hidden', f !== 'all' && c.dataset.sev !== f); });
+    }
+
+    // ================= 차트 =================
+    var ChartManager = {
+      charts: new Map(),
+      safeInit: function (canvasId, config) {
+        if (typeof Chart === 'undefined') { console.error('Chart.js library not loaded - check CDN inclusion'); return null; }
+        try {
+          if (this.charts.has(canvasId)) { this.charts.get(canvasId).destroy(); this.charts.delete(canvasId); }
+          var ctx = document.getElementById(canvasId);
+          if (!ctx) { console.error('Canvas element not found: ' + canvasId); return null; }
+          ctx.setAttribute('role', 'img');
+          if (!ctx.getAttribute('aria-label')) ctx.setAttribute('aria-label', 'Chart visualization');
+          var chart = new Chart(ctx, config);
+          this.charts.set(canvasId, chart);
+          return chart;
+        } catch (error) { console.error('Chart initialization failed for ' + canvasId + ':', error); return null; }
+      }
+    };
+    var chartsBuilt = false;
+    function buildCharts() {
+      if (typeof Chart === 'undefined') { console.error('Chart.js not loaded'); return; }
+      if (chartsBuilt) return;
+      var s = getComputedStyle(document.documentElement);
+      var text = s.getPropertyValue('--text-secondary').trim();
+      var isDark = document.documentElement.classList.contains('theme-dark');
+      var grid = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.06)';
+      var accent = isDark ? 'rgba(59,130,246,0.85)' : 'rgba(37,99,235,0.85)';
+      var muted = isDark ? 'rgba(148,163,184,0.45)' : 'rgba(100,116,139,0.45)';
+      var violet = isDark ? 'rgba(139,92,246,0.75)' : 'rgba(124,58,237,0.75)';
+      ChartManager.safeInit('locChart', {
+        type: 'bar',
+        data: {
+          labels: ['agent.js', 'orchestrator.js', 'store.js', 'entrypoint.js', 'agent-docker.js', 'error-context.js', 'fingerprint.js'],
+          datasets: [{ label: '코드 줄 수', data: [600, 399, 220, 172, 148, 130, 110],
+            backgroundColor: [accent, muted, muted, violet, violet, muted, muted], borderRadius: 4, barThickness: 22 }]
+        },
+        options: {
+          indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: false,
+          layout: { padding: 10 },
+          plugins: {
+            legend: { display: false },
+            title: { display: true, text: '파일별 코드 줄 수 (보라: docker 모드 전용)', color: text, font: { size: 15, family: 'Noto Sans KR' }, padding: { bottom: 14 } },
+            tooltip: { enabled: true, padding: 12, cornerRadius: 8, titleFont: { size: 14 }, bodyFont: { size: 13 },
+              callbacks: { label: function (c) { return c.parsed.x + '줄 (' + Math.round(c.parsed.x / 1779 * 100) + '%)'; } } }
+          },
+          scales: {
+            x: { ticks: { color: text, font: { size: 13 } }, grid: { color: grid } },
+            y: { ticks: { color: text, font: { size: 13, family: 'SF Mono, Menlo, monospace' } }, grid: { display: false } }
+          }
+        }
+      });
+      chartsBuilt = true;
+    }
+    function onThemeChange() {
+      if (!document.getElementById('locChart')) return;
+      chartsBuilt = false;
+      setTimeout(buildCharts, 50);
+    }
+
+    applyTheme(currentTheme);
+    document.addEventListener('DOMContentLoaded', function () {
+      buildMap();
+      buildFlow();
+      renumber();
+      NODES.forEach(renderLocChips);
+      highlight(null);
+      buildCharts();
+    });
+  </script>
+</body>
+</html>
