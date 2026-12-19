@@ -1,0 +1,472 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Slack 에러 자동 수정 봇 아키텍처 (개요)",
+    "locale": "ko",
+    "output": ".archify/architecture-runtime-modes-20261218-174819/autofix-overview.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/felix-y-s/auto-fix-bot-slack.git",
+      "provider": "github",
+      "revision": "54b3cc95c2cc04a36c76cc16d6209dd34d2015ea"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "errsrc",
+      "type": "external",
+      "label": "에러 발신 측",
+      "sublabel": "에러를 Slack 채널로 보고",
+      "explanation": "운영 앱(데모에서는 scripts/simulate-error.js)이 makeFingerprint로 지문을 만들고, 필요하면 buildErrorContext로 컨텍스트를 마스킹한 뒤 Incoming Webhook으로 JSON 코드블록을 보냅니다. 세부 정보: simulate-error.js · fingerprint 포함.",
+      "sources": [
+        {
+          "path": "scripts/simulate-error.js",
+          "line": 6,
+          "end_line": 12
+        },
+        {
+          "path": "scripts/simulate-error.js",
+          "line": 136,
+          "end_line": 136
+        }
+      ],
+      "pos": [
+        360,
+        40
+      ]
+    },
+    {
+      "id": "slack",
+      "type": "external",
+      "label": "Slack #에러채널",
+      "sublabel": "에러 수신 · 처리 결과 알림",
+      "sources": [
+        {
+          "path": "src/orchestrator.js",
+          "line": 34,
+          "end_line": 40
+        }
+      ],
+      "pos": [
+        376,
+        170
+      ],
+      "explanation": "세부 정보: Socket Mode."
+    },
+    {
+      "id": "orch",
+      "type": "backend",
+      "label": "orchestrator.js",
+      "sublabel": "에러 접수 · 중복 차단 · 에이전트 실행",
+      "explanation": "bot_message만 받아 JSON 페이로드를 파싱합니다. 락을 잡고, 직전 처리가 succeeded이면 FORCE_RETRY가 아닌 한 건너뜁니다. 그다음 AGENT_RUNTIME 값으로 runFixAgent 또는 runFixAgentInDocker를 고릅니다. 세부 정보: 호스트 프로세스 · 락·이력·알림.",
+      "sources": [
+        {
+          "path": "src/orchestrator.js",
+          "line": 319,
+          "end_line": 367
+        },
+        {
+          "path": "src/orchestrator.js",
+          "line": 16,
+          "end_line": 20
+        },
+        {
+          "path": "src/orchestrator.js",
+          "line": 231,
+          "end_line": 264
+        }
+      ],
+      "pos": [
+        360,
+        300
+      ]
+    },
+    {
+      "id": "store",
+      "type": "backend",
+      "label": "store.js",
+      "sublabel": "락과 처리 이력 관리",
+      "sources": [
+        {
+          "path": "src/store.js",
+          "line": 1,
+          "end_line": 61
+        }
+      ],
+      "pos": [
+        40,
+        300
+      ],
+      "size": [
+        240,
+        60
+      ],
+      "explanation": "세부 정보: 연결 실패 시 메모리로 대체."
+    },
+    {
+      "id": "redis",
+      "type": "database",
+      "label": "Redis",
+      "sublabel": "중복 실행 방지 락",
+      "sources": [
+        {
+          "path": "src/store.js",
+          "line": 68,
+          "end_line": 91
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 37,
+          "end_line": 44
+        }
+      ],
+      "pos": [
+        40,
+        440
+      ],
+      "size": [
+        130,
+        60
+      ],
+      "explanation": "세부 정보: 중복 실행 락 :56379."
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "처리 이력 저장",
+      "sources": [
+        {
+          "path": "src/store.js",
+          "line": 99,
+          "end_line": 119
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 16,
+          "end_line": 30
+        }
+      ],
+      "pos": [
+        190,
+        440
+      ],
+      "size": [
+        150,
+        60
+      ],
+      "explanation": "세부 정보: fix_runs 이력 :55432."
+    },
+    {
+      "id": "agentDocker",
+      "type": "backend",
+      "label": "agent-docker.js",
+      "sublabel": "컨테이너 실행 · 결과 수신",
+      "sources": [
+        {
+          "path": "src/agent-docker.js",
+          "line": 28,
+          "end_line": 86
+        },
+        {
+          "path": "src/agent-docker.js",
+          "line": 93,
+          "end_line": 133
+        }
+      ],
+      "pos": [
+        720,
+        300
+      ],
+      "explanation": "세부 정보: 호스트 · docker run + stdout 파싱."
+    },
+    {
+      "id": "container",
+      "type": "cloud",
+      "label": "entrypoint.js",
+      "sublabel": "레포·테스트 DB 준비 후 에이전트 실행",
+      "tag": "--rm · 2g · 2cpu",
+      "explanation": "/work에 .git이 있으면 MOUNT 모드, 없으면 GITHUB_REPO를 clone하고 npm install합니다. TARGET_REPO_DIR=/work로 설정한 뒤 agent.js를 동적 import하고, 결과를 [PHASE]/[RESULT]/[ERROR] 한 줄 JSON으로 stdout에 출력합니다. 세부 정보: autofix-agent 컨테이너 · 요청마다 생성.",
+      "sources": [
+        {
+          "path": "docker/entrypoint.js",
+          "line": 22,
+          "end_line": 37
+        },
+        {
+          "path": "docker/entrypoint.js",
+          "line": 54,
+          "end_line": 90
+        },
+        {
+          "path": "docker/entrypoint.js",
+          "line": 160,
+          "end_line": 172
+        }
+      ],
+      "pos": [
+        728,
+        460
+      ],
+      "size": [
+        240,
+        72
+      ]
+    },
+    {
+      "id": "testdb",
+      "type": "database",
+      "label": "일회용 테스트 DB",
+      "sublabel": "테스트 실행용 임시 DB",
+      "sources": [
+        {
+          "path": "docker/entrypoint.js",
+          "line": 105,
+          "end_line": 158
+        }
+      ],
+      "pos": [
+        1044,
+        466
+      ],
+      "size": [
+        150,
+        60
+      ],
+      "explanation": "세부 정보: TEST_DB_ADMIN_URL 설정 시."
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "agent.js",
+      "sublabel": "재현 → 수정 → 검수 → PR",
+      "explanation": "query()를 두 번 호출합니다. 1차는 재현(소스 수정 도구 없음)이고, REPRODUCED: yes가 아니거나 소스가 바뀌었으면 사람에게 넘깁니다. 2차는 수정→reviewer 검수→커밋·PR입니다. 재현 테스트가 바뀌었거나 NEEDS_HUMAN이면 중단하고, 커밋 여부는 git status로 직접 확인합니다. 세부 정보: local: 같은 프로세스 · docker: 컨테이너.",
+      "sources": [
+        {
+          "path": "src/agent.js",
+          "line": 181,
+          "end_line": 249
+        },
+        {
+          "path": "src/agent.js",
+          "line": 251,
+          "end_line": 301
+        }
+      ],
+      "pos": [
+        360,
+        460
+      ]
+    },
+    {
+      "id": "sdk",
+      "type": "cloud",
+      "label": "Claude Agent SDK",
+      "sublabel": "Claude가 코드를 분석·수정",
+      "sources": [
+        {
+          "path": "src/agent.js",
+          "line": 341,
+          "end_line": 356
+        },
+        {
+          "path": "src/agent.js",
+          "line": 32,
+          "end_line": 66
+        }
+      ],
+      "pos": [
+        360,
+        620
+      ],
+      "explanation": "세부 정보: claude-sonnet-5 · reviewer / investigator."
+    },
+    {
+      "id": "repo",
+      "type": "database",
+      "label": "대상 레포",
+      "sublabel": "수정할 대상 코드",
+      "sources": [
+        {
+          "path": "src/agent.js",
+          "line": 26,
+          "end_line": 28
+        },
+        {
+          "path": "src/agent-docker.js",
+          "line": 121,
+          "end_line": 127
+        }
+      ],
+      "pos": [
+        364,
+        780
+      ],
+      "explanation": "세부 정보: local: ./sample-repo · docker: /work."
+    },
+    {
+      "id": "github",
+      "type": "external",
+      "label": "GitHub",
+      "sublabel": "코드 원본 · PR 대상",
+      "sources": [
+        {
+          "path": "src/agent.js",
+          "line": 129,
+          "end_line": 165
+        },
+        {
+          "path": "docker/entrypoint.js",
+          "line": 68,
+          "end_line": 74
+        }
+      ],
+      "pos": [
+        736,
+        620
+      ],
+      "explanation": "세부 정보: GITHUB_REPO · draft PR."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "docker compose (선택)",
+      "wraps": [
+        "redis",
+        "pg"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "webhook",
+      "from": "errsrc",
+      "to": "slack",
+      "label": "Incoming Webhook",
+      "variant": "emphasis"
+    },
+    {
+      "id": "event",
+      "from": "slack",
+      "to": "orch",
+      "label": "message 이벤트",
+      "variant": "emphasis"
+    },
+    {
+      "id": "notify",
+      "from": "orch",
+      "to": "slack",
+      "label": "스레드 알림"
+    },
+    {
+      "id": "orch-store",
+      "from": "orch",
+      "to": "store",
+      "label": "락·이력"
+    },
+    {
+      "id": "lock",
+      "from": "store",
+      "to": "redis",
+      "label": "SET NX EX"
+    },
+    {
+      "id": "history",
+      "from": "store",
+      "to": "pg",
+      "label": "INSERT/UPDATE"
+    },
+    {
+      "id": "run-local",
+      "from": "orch",
+      "to": "agent",
+      "label": "local: 직접 호출",
+      "variant": "emphasis"
+    },
+    {
+      "id": "run-docker",
+      "from": "orch",
+      "to": "agentDocker",
+      "label": "docker 모드"
+    },
+    {
+      "id": "spawn",
+      "from": "agentDocker",
+      "to": "container",
+      "label": "docker run"
+    },
+    {
+      "id": "import",
+      "from": "container",
+      "to": "agent",
+      "label": "import"
+    },
+    {
+      "id": "clone",
+      "from": "github",
+      "to": "container",
+      "label": "코드 받기 (CLONE)",
+      "variant": "dashed"
+    },
+    {
+      "id": "mktestdb",
+      "from": "container",
+      "to": "testdb",
+      "label": "생성·삭제",
+      "variant": "dashed"
+    },
+    {
+      "id": "query",
+      "from": "agent",
+      "to": "sdk",
+      "label": "query() × 2",
+      "variant": "emphasis"
+    },
+    {
+      "id": "tools",
+      "from": "sdk",
+      "to": "repo",
+      "label": "코드 읽기·수정·npm test·커밋"
+    },
+    {
+      "id": "pr",
+      "from": "sdk",
+      "to": "github",
+      "label": "push · PR 생성"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "실행 모드 (AGENT_RUNTIME)",
+      "items": [
+        "local(기본): agent.js가 오케스트레이터 프로세스 안에서 실행, 격리 없음",
+        "docker: 요청마다 새 컨테이너, .env에서 인증 토큰만 주입",
+        "docker MOUNT(AGENT_MOUNT_LOCAL=1): 호스트 레포를 /work에 마운트"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "상태 분리",
+      "items": [
+        "Redis·Postgres는 오케스트레이터만 사용, 에이전트는 접근하지 않음",
+        "연결 실패 시 메모리 락으로 대체되고 이력은 기록하지 않음",
+        "직전 succeeded 이력이 있으면 FORCE_RETRY=1 없이는 건너뜀"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "코드가 강제하는 검증",
+      "items": [
+        "재현 실패 또는 재현 단계 소스 변경 → 사람에게 넘김",
+        "수정 단계에서 재현 테스트 변경 → 무효 처리",
+        "커밋 여부는 에이전트 응답이 아니라 git status로 판정"
+      ]
+    }
+  ]
+}

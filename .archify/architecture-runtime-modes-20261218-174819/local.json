@@ -1,0 +1,386 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "local 모드 — 오케스트레이터 프로세스 안에서 실행",
+    "locale": "ko",
+    "output": ".archify/architecture-runtime-modes-20261218-174819/autofix-local.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/felix-y-s/auto-fix-bot-slack.git",
+      "provider": "github",
+      "revision": "54b3cc95c2cc04a36c76cc16d6209dd34d2015ea"
+    },
+    "parentHref": "autofix-overview.html"
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "errsrc",
+      "type": "external",
+      "label": "에러 발신 측",
+      "sublabel": "에러를 Slack 채널로 보고",
+      "explanation": "운영 앱(데모에서는 scripts/simulate-error.js)이 makeFingerprint로 지문을 만들고, 필요하면 buildErrorContext로 컨텍스트를 마스킹한 뒤 Incoming Webhook으로 JSON 코드블록을 보냅니다. 세부 정보: simulate-error.js · fingerprint 포함.",
+      "sources": [
+        {
+          "path": "scripts/simulate-error.js",
+          "line": 6,
+          "end_line": 12
+        },
+        {
+          "path": "scripts/simulate-error.js",
+          "line": 136,
+          "end_line": 136
+        }
+      ],
+      "pos": [
+        380,
+        40
+      ],
+      "size": [
+        256,
+        60
+      ]
+    },
+    {
+      "id": "slack",
+      "type": "external",
+      "label": "Slack #에러채널",
+      "sublabel": "에러 수신 · 처리 결과 알림",
+      "sources": [
+        {
+          "path": "src/orchestrator.js",
+          "line": 34,
+          "end_line": 40
+        }
+      ],
+      "pos": [
+        396,
+        170
+      ],
+      "size": [
+        224,
+        60
+      ],
+      "explanation": "세부 정보: Socket Mode."
+    },
+    {
+      "id": "orch",
+      "type": "backend",
+      "label": "orchestrator.js",
+      "sublabel": "에러 접수 · 중복 차단 · 에이전트 실행",
+      "explanation": "bot_message만 받아 JSON 페이로드를 파싱합니다. 락을 잡고, 직전 처리가 succeeded이면 FORCE_RETRY가 아닌 한 건너뜁니다. 그다음 AGENT_RUNTIME 값으로 runFixAgent 또는 runFixAgentInDocker를 고릅니다. 세부 정보: npm run orchestrator.",
+      "sources": [
+        {
+          "path": "src/orchestrator.js",
+          "line": 319,
+          "end_line": 367
+        },
+        {
+          "path": "src/orchestrator.js",
+          "line": 16,
+          "end_line": 20
+        },
+        {
+          "path": "src/orchestrator.js",
+          "line": 231,
+          "end_line": 264
+        }
+      ],
+      "pos": [
+        380,
+        300
+      ],
+      "size": [
+        256,
+        60
+      ]
+    },
+    {
+      "id": "store",
+      "type": "backend",
+      "label": "store.js",
+      "sublabel": "락과 처리 이력 관리",
+      "sources": [
+        {
+          "path": "src/store.js",
+          "line": 1,
+          "end_line": 61
+        }
+      ],
+      "pos": [
+        40,
+        300
+      ],
+      "size": [
+        240,
+        60
+      ],
+      "explanation": "세부 정보: 연결 실패 시 메모리로 대체."
+    },
+    {
+      "id": "redis",
+      "type": "database",
+      "label": "Redis",
+      "sublabel": "중복 실행 방지 락",
+      "sources": [
+        {
+          "path": "src/store.js",
+          "line": 68,
+          "end_line": 91
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 37,
+          "end_line": 44
+        }
+      ],
+      "pos": [
+        40,
+        120
+      ],
+      "size": [
+        124,
+        60
+      ],
+      "explanation": "세부 정보: 중복 실행 락 :56379."
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "처리 이력 저장",
+      "sources": [
+        {
+          "path": "src/store.js",
+          "line": 99,
+          "end_line": 119
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 16,
+          "end_line": 30
+        }
+      ],
+      "pos": [
+        176,
+        120
+      ],
+      "size": [
+        150,
+        60
+      ],
+      "explanation": "세부 정보: fix_runs 이력 :55432."
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "agent.js",
+      "sublabel": "재현 → 수정 → 검수 → PR",
+      "explanation": "orchestrator.js가 AGENT_RUNTIME=local(기본)일 때 runFixAgent를 그대로 호출합니다. 별도 프로세스나 격리가 없고, 실행 시간 제한도 maxTurns(25 + 40) 외에는 없습니다. 세부 정보: 같은 프로세스에서 직접 호출.",
+      "sources": [
+        {
+          "path": "src/agent.js",
+          "line": 181,
+          "end_line": 249
+        },
+        {
+          "path": "src/agent.js",
+          "line": 251,
+          "end_line": 301
+        }
+      ],
+      "pos": [
+        380,
+        460
+      ],
+      "size": [
+        256,
+        60
+      ]
+    },
+    {
+      "id": "sdk",
+      "type": "cloud",
+      "label": "Claude Agent SDK",
+      "sublabel": "Claude가 코드를 분석·수정",
+      "sources": [
+        {
+          "path": "src/agent.js",
+          "line": 341,
+          "end_line": 356
+        },
+        {
+          "path": "src/agent.js",
+          "line": 32,
+          "end_line": 66
+        }
+      ],
+      "pos": [
+        740,
+        460
+      ],
+      "size": [
+        256,
+        60
+      ],
+      "explanation": "세부 정보: claude-sonnet-5 · reviewer / investigator."
+    },
+    {
+      "id": "repo",
+      "type": "database",
+      "label": "./sample-repo",
+      "sublabel": "수정할 대상 코드",
+      "sources": [
+        {
+          "path": "src/agent.js",
+          "line": 26,
+          "end_line": 28
+        }
+      ],
+      "pos": [
+        744,
+        620
+      ],
+      "size": [
+        248,
+        60
+      ],
+      "explanation": "세부 정보: 호스트 디스크 (TARGET_REPO_DIR)."
+    },
+    {
+      "id": "github",
+      "type": "external",
+      "label": "GitHub",
+      "sublabel": "PR을 받는 원격 저장소",
+      "sources": [
+        {
+          "path": "src/agent.js",
+          "line": 129,
+          "end_line": 165
+        },
+        {
+          "path": "docker/entrypoint.js",
+          "line": 68,
+          "end_line": 74
+        }
+      ],
+      "pos": [
+        1020,
+        620
+      ],
+      "size": [
+        180,
+        60
+      ],
+      "explanation": "세부 정보: 호스트 자격증명 사용 가능."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "호스트 · 오케스트레이터 프로세스",
+      "wraps": [
+        "orch",
+        "store",
+        "agent",
+        "sdk"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "docker compose (선택)",
+      "wraps": [
+        "redis",
+        "pg"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "webhook",
+      "from": "errsrc",
+      "to": "slack",
+      "label": "Incoming Webhook",
+      "variant": "emphasis"
+    },
+    {
+      "id": "event",
+      "from": "slack",
+      "to": "orch",
+      "label": "message 이벤트",
+      "variant": "emphasis"
+    },
+    {
+      "id": "notify",
+      "from": "orch",
+      "to": "slack",
+      "label": "스레드 알림"
+    },
+    {
+      "id": "orch-store",
+      "from": "orch",
+      "to": "store",
+      "label": "락·이력"
+    },
+    {
+      "id": "lock",
+      "from": "store",
+      "to": "redis",
+      "label": "SET NX EX"
+    },
+    {
+      "id": "history",
+      "from": "store",
+      "to": "pg",
+      "label": "INSERT/UPDATE"
+    },
+    {
+      "id": "run",
+      "from": "orch",
+      "to": "agent",
+      "label": "직접 함수 호출",
+      "variant": "emphasis"
+    },
+    {
+      "id": "query",
+      "from": "agent",
+      "to": "sdk",
+      "label": "query() × 2",
+      "variant": "emphasis"
+    },
+    {
+      "id": "tools",
+      "from": "sdk",
+      "to": "repo",
+      "label": "코드 읽기·수정·npm test·커밋"
+    },
+    {
+      "id": "pr",
+      "from": "sdk",
+      "to": "github",
+      "label": "push · PR 생성"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "local 모드의 특징",
+      "items": [
+        "AGENT_RUNTIME을 비우거나 local로 두면 이 경로로 실행",
+        "에이전트가 호스트 파일시스템을 직접 수정, 격리 없음",
+        "docker/ 아래 파일과 autofix-agent 이미지는 쓰이지 않음"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "주의",
+      "items": [
+        "실행 시간 제한이 없어 락 TTL(900초)을 넘기면 중복 처리 가능",
+        "git push에 호스트 자격증명(keychain 등)이 쓰여 .env 토큰 권한 문제가 가려질 수 있음"
+      ]
+    }
+  ]
+}
